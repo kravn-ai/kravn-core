@@ -263,6 +263,16 @@ pub async fn ollama(env: &Env, engine: &Path, home: &Path, cwd: &Path) -> Provid
     ProviderStatus { account, ..status }
 }
 
+/// Los modelos descargados, para saber si cambiaron. `None`: no está en ejecución.
+pub async fn ollama_has(url: &str) -> Option<Vec<(String, String)>> {
+    let http = reqwest::Client::builder().no_proxy().timeout(LIMIT).build().ok()?;
+    let tags: Value = http.get(format!("{url}/api/tags")).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+    let text = |m: &Value, k: &str| m[k].as_str().unwrap_or_default().to_string();
+    let mut all: Vec<_> = tags["models"].as_array()?.iter().map(|m| (text(m, "name"), text(m, "digest"))).collect();
+    all.sort();
+    Some(all)
+}
+
 pub async fn ollama_has_tools(url: &str, model: &str) -> Result<bool> {
     let http = reqwest::Client::builder().no_proxy().build()?;
     let show = http.post(format!("{url}/api/show")).json(&json!({"model": model})).send().await.context("Ollama no está en ejecución")?;

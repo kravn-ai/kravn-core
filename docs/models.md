@@ -10,6 +10,9 @@ You choose the model next to `+`. Kravn lists only what you have installed.
 
 Models that can't use tools appear as chat only.
 
+The local list keeps itself up to date: every 5 seconds Kravn asks Ollama what it has, and
+if something was downloaded or removed, or Ollama was started or quit, the menu changes.
+
 ## Changing models in a conversation
 
 You can change at any time, also to another provider: the conversation goes on. The new

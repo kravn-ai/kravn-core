@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kravn_core::{detect::Env, hub::Hub};
@@ -354,4 +355,54 @@ async fn a_request_says_which_other_sessions_are_open() {
     };
     let ours: Vec<_> = sessions.iter().filter_map(|s| Some((s.chat.as_deref()?, s.name.as_str(), s.busy))).collect();
     assert_eq!(ours, [("c", "Rutas", false)]);
+}
+
+/// Un Ollama de mentira con los modelos que diga `models`.
+async fn ollama(models: Arc<Mutex<Vec<&'static str>>>) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            let mut buf = [0; 4096];
+            let n = s.read(&mut buf).await.unwrap_or(0);
+            let body = if buf[..n].starts_with(b"GET /api/tags") {
+                let all: Vec<_> = models.lock().unwrap().iter().map(|m| serde_json::json!({"name": m, "digest": m})).collect();
+                serde_json::json!({"models": all})
+            } else {
+                serde_json::json!({"capabilities": ["completion", "tools"], "model_info": {}, "details": {}})
+            };
+            let body = body.to_string();
+            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn a_model_downloaded_outside_kravn_shows_up_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let models = Arc::new(Mutex::new(vec!["uno"]));
+    let env = Env { home: dir.path().into(), path: vec![dir.path().into()], ollama_url: ollama(models.clone()).await };
+    let (tx, mut rx) = unbounded_channel();
+    let mut hub = Hub::new(env, "/no/existe".into(), dir.path().into(), tx);
+    hub.look = Duration::from_millis(50);
+    let list = async |rx: &mut UnboundedReceiver<Event>| loop {
+        if let Event::Provider { status } = next(rx).await {
+            if status.provider == ProviderId::Ollama {
+                break status.models.into_iter().map(|m| m.id).collect::<Vec<_>>();
+            }
+        }
+    };
+    hub.handle(Request::ListModels { cwd: String::new() });
+    assert_eq!(list(&mut rx).await, ["uno"]);
+    // Sin cambios no se avisa nada.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    while let Ok(e) = rx.try_recv() {
+        assert!(!matches!(e, Event::Provider { status } if status.provider == ProviderId::Ollama));
+    }
+    models.lock().unwrap().push("dos");
+    assert_eq!(list(&mut rx).await.len(), 2);
+    models.lock().unwrap().clear();
+    assert!(list(&mut rx).await.is_empty());
 }

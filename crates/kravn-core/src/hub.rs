@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::time::Duration;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, Mutex};
 
@@ -34,6 +35,9 @@ pub struct Hub {
     imported: Arc<Mutex<Vec<String>>>,
     /// Días sin uso para archivar una conversación. 0: nunca.
     pub archive_days: u64,
+    /// Cada cuánto se mira si Ollama tiene modelos nuevos.
+    pub look: Duration,
+    looking: Option<tokio::task::JoinHandle<()>>,
 }
 
 struct Chat {
@@ -43,7 +47,7 @@ struct Chat {
 
 impl Hub {
     pub fn new(env: Env, engine: PathBuf, data: PathBuf, events: Events) -> Self {
-        Hub { env, engine, data, events, chats: HashMap::new(), logins: HashMap::new(), imported: Arc::default(), archive_days: 0 }
+        Hub { env, engine, data, events, chats: HashMap::new(), logins: HashMap::new(), imported: Arc::default(), archive_days: 0, look: Duration::from_secs(5), looking: None }
     }
 
     /// Procesa una línea del panel. Una línea inválida no detiene el núcleo.
@@ -77,7 +81,30 @@ impl Hub {
                     events.send(Event::Provider { status: detect::codex(&env, &dir).await })
                 });
                 let (env, events, engine, home) = (self.env.clone(), self.events.clone(), self.engine.clone(), self.data.join("engine"));
-                tokio::spawn(async move { events.send(Event::Provider { status: detect::ollama(&env, &engine, &home, &cwd).await }) });
+                let look = self.look;
+                // Lo que se descarga, se borra o se apaga por fuera de Kravn aparece sin volver a abrirlo.
+                let task = tokio::spawn(async move {
+                    let mut seen = detect::ollama_has(&env.ollama_url).await;
+                    loop {
+                        if events.send(Event::Provider { status: detect::ollama(&env, &engine, &home, &cwd).await }).is_err() {
+                            return;
+                        }
+                        loop {
+                            tokio::select! {
+                                _ = events.closed() => return,
+                                _ = tokio::time::sleep(look) => {}
+                            }
+                            let now = detect::ollama_has(&env.ollama_url).await;
+                            if now != seen {
+                                seen = now;
+                                break;
+                            }
+                        }
+                    }
+                });
+                if let Some(old) = self.looking.replace(task) {
+                    old.abort();
+                }
             }
             Request::FindFiles { cwd, query } => {
                 let events = self.events.clone();
@@ -320,6 +347,7 @@ impl Hub {
     /// Espera a que termine lo que quedó en curso al cerrar el editor.
     pub async fn finish(mut self) {
         self.handle(Request::Detach);
+        self.looking.iter().for_each(|t| t.abort());
         for (_, c) in self.chats {
             let _ = c.work.await;
         }
