@@ -1,0 +1,59 @@
+name: Set up a Kravn build
+description: >-
+  Rust and its tools, the sibling repositories next to this one (they are found by relative
+  path) and, in a release, the version of the tag.
+
+inputs:
+  siblings:
+    description: Repositories of kravn-ai to clone next to this one, separated by spaces.
+    default: ""
+  tools:
+    description: Cargo tools to install, for taiki-e/install-action.
+    default: wasm-bindgen@0.2.131
+  core:
+    description: Build kravn-core, which leaves the dist/ that the screens take.
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # A release takes the siblings from the same tag, if they have it; otherwise, from main.
+    - name: Clone the sibling repositories
+      shell: bash
+      env:
+        SIBLINGS: ${{ inputs.siblings }}
+      run: |
+        cd "$GITHUB_WORKSPACE/.."
+        for repo in $SIBLINGS; do
+          url="https://github.com/kravn-ai/$repo.git"
+          ref=main
+          if [ "$GITHUB_REF_TYPE" = tag ] && git ls-remote --exit-code --tags "$url" "refs/tags/$GITHUB_REF_NAME" >/dev/null; then
+            ref="$GITHUB_REF_NAME"
+          fi
+          git clone --quiet --depth 1 --branch "$ref" "$url" "$repo"
+          echo "- $repo: $ref, $(git -C "$repo" rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+        done
+
+    - name: Take the version from the tag
+      if: github.ref_type == 'tag'
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/version.py" "${GITHUB_REF_NAME#v}"
+
+    - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      with:
+        targets: wasm32-unknown-unknown
+    - if: inputs.tools != ''
+      uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+      with:
+        tool: ${{ inputs.tools }}
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        workspaces: |
+          .
+          ../kravn-core
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: Build kravn-core
+      if: inputs.core == 'true'
+      shell: bash
+      run: ../kravn-core/scripts/build.sh

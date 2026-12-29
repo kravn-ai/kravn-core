@@ -1,0 +1,9 @@
+Medio
+Alto
+Comando
+Agente {} · {}
+{} agente
+1 comando
+Vista
+Workflow «{}»
+Computadora

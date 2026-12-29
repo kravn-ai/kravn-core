@@ -1,0 +1,15 @@
+[
+  {"code": "es", "name": "Español", "tag": "es", "editor": ["es"]},
+  {"code": "en", "name": "English", "tag": "en", "editor": ["en"]},
+  {"code": "pt", "name": "Português", "tag": "pt-BR", "editor": ["pt-br"]},
+  {"code": "fr", "name": "Français", "tag": "fr", "editor": ["fr"]},
+  {"code": "it", "name": "Italiano", "tag": "it", "editor": ["it"]},
+  {"code": "de", "name": "Deutsch", "tag": "de", "editor": ["de"]},
+  {"code": "ru", "name": "Русский", "tag": "ru", "editor": ["ru"]},
+  {"code": "zh", "name": "中文（简体）", "tag": "zh-CN", "editor": ["zh-cn", "zh-tw"]},
+  {"code": "ja", "name": "日本語", "tag": "ja", "editor": ["ja"]},
+  {"code": "ko", "name": "한국어", "tag": "ko", "editor": ["ko"]},
+  {"code": "uk", "name": "Українська", "tag": "uk", "editor": ["uk"]},
+  {"code": "pl", "name": "Polski", "tag": "pl", "editor": ["pl"]},
+  {"code": "id", "name": "Bahasa Indonesia", "tag": "id", "editor": ["id"]}
+]

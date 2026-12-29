@@ -1,0 +1,41 @@
+Mínimo
+Alto
+Máximo
+Citar
+Comando enviado
+Descartar
+Duplicar
+Enviar
+Grupo
+Modelo
+Responder
+Pensando…
+Permitir
+Automático
+automático
+5 horas
+Semana
+Semana, {}
+Comando
+Editar {}
+Usar {}
+Contexto: {}
+Agente {} · {}
+Enviar código
+Cancelar
+Renovar
+Nunca
+{} horas
+{} agente
+{} agentes
+Agentes
+MCP configurados
+1 comando
+{} comandos
+Ajustes
+Idioma
+Copiar
+Workflow «{}»
+Fases: {}
+Modelos: {}
+Por 10 minutos

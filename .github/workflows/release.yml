@@ -1,0 +1,26 @@
+# Publishes a version when its tag is pushed: `git tag v0.1.0 && git push origin v0.1.0`.
+# Run by hand (Actions, Release, Run workflow) it builds and keeps the files without publishing.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+  publish:
+    needs: build
+    uses: ./.github/workflows/publish.yml
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      notes: |
+        What the desktop app, the editor and the browser share. It comes inside each one: nobody installs it on its own.

@@ -1,0 +1,23 @@
+
+
+Ejemplo de guion. Es JavaScript común: sin TypeScript, archivos ni red.
+
+export const meta = {
+  name: 'revisar-archivos',
+  description: 'Revisa cada archivo y confirma los errores',
+  phases: [{ title: 'Buscar' }, { title: 'Confirmar' }],
+}
+const RESULT = { type: 'object', properties: { errors: { type: 'array', items: { type: 'string' } } }, required: ['errors'] }
+const all = await pipeline(args.files,
+  file => agent(`Leé ${file} y listá los errores que encuentres.`, { label: file, phase: 'Buscar', schema: RESULT }),
+  (found, file) => found && found.errors.length ? agent(`Leé ${file} y descartá los errores falsos de esta lista: ${JSON.stringify(found.errors)}`, { label: file, phase: 'Confirmar', schema: RESULT }) : found)
+return args.files.map((file, i) => ({ file, result: all[i] }))
+
+- agent(pedido, { label, phase, schema, model, agentType, effort }): lanza un agente, que puede leer archivos y usar herramientas pero no ve esta conversación ni a los demás. Devuelve su texto o, con `schema`, el objeto. Devuelve null si falló.
+- agent, parallel y pipeline devuelven promesas: usá siempre `await`, y terminá el guion con `return`.
+- El guion no lee archivos ni carga módulos: decile a cada agente qué archivos leer.
+- pipeline(lista, etapa1, etapa2): cada elemento pasa por las etapas sin esperar a los demás. Cada etapa recibe (anterior, elemento, índice).
+- parallel([() => agent(…), () => agent(…)]): espera a todos.
+- phase('título') y log('texto') muestran el avance.
+- `model`: sin esto usan el de esta conversación. Solo si el usuario pide otro: `claude/sonnet`, `openai/terra` u `ollama/nombre`.
+- Si varios agentes editan, dale a cada uno archivos distintos.

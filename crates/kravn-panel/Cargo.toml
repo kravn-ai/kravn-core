@@ -1,0 +1,19 @@
+[package]
+name = "kravn-panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+console_error_panic_hook = "0.1"
+kravn-protocol = { path = "../kravn-protocol" }
+kravn-say = { path = "../kravn-say" }
+js-sys = "0.3"
+leptos = { version = "0.8", features = ["csr"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+serde_json.workspace = true
+wasm-bindgen = "=0.2.131"
+web-sys = { version = "0.3", features = ["Element", "HtmlTextAreaElement", "HtmlDetailsElement", "HtmlDialogElement", "HtmlElement", "KeyboardEvent", "MouseEvent", "Selection", "Window", "Document", "Node", "NodeList", "DomRect"] }

@@ -1,0 +1,14 @@
+Mínimo
+Esfuerzo
+Mensaje
+Sugerencias
+Pregunta
+Agente {} · {}
+{} agent
+{} agents
+Agents
+Conversation
+1 conversación
+{} conversaciones
+Instrucciones
+Conversaciones

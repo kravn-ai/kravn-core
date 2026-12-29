@@ -1,0 +1,229 @@
+//! El agente con pantallas de verdad: cada una es el programa que abren el editor y el navegador.
+
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use kravn_core::{agent, detect::Env};
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+
+const CORE: &str = env!("CARGO_BIN_EXE_kravn-core");
+
+struct Home(tempfile::TempDir);
+
+impl Home {
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        // La ruta de un socket tiene que ser corta.
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake.py");
+        let bin = dir.path().join("claude");
+        std::fs::write(&bin, format!("#!/bin/sh\nFAKE_LOG='{}' exec python3 -I '{}' claude \"$@\"\n", dir.path().join("log").display(), fake.display())).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir(dir.path().join("p")).unwrap();
+        Home(dir)
+    }
+
+    fn path(&self) -> String {
+        format!("{}:/usr/bin:/bin:{}", self.0.path().display(), std::env::var("PATH").unwrap())
+    }
+
+    fn data(&self) -> std::path::PathBuf {
+        Env { home: self.0.path().into(), path: vec![], ollama_url: String::new() }.data()
+    }
+
+    fn screen(&self) -> Screen {
+        let mut child = Command::new(CORE).env("HOME", self.0.path()).env("PATH", self.path()).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+        let (to, from) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()).lines());
+        Screen { child, to, from, cwd: self.0.path().join("p").display().to_string() }
+    }
+
+    fn hello(&self) -> agent::Hello {
+        agent::Hello::new(CORE.into(), [("HOME".into(), self.0.path().display().to_string()), ("PATH".into(), self.path())].into())
+    }
+
+    /// Los agentes prendidos en esta carpeta.
+    async fn pid(&self) -> u64 {
+        let mut link = agent::connect(&self.data(), &agent::Hello { watch: true, ..self.hello() }).await.unwrap();
+        let status: Value = serde_json::from_str(&link.rx.recv().await.unwrap()).unwrap();
+        assert_eq!(status["type"], "status");
+        let out = std::process::Command::new("/usr/sbin/lsof").arg("-t").arg(self.data().join("agent.lock")).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().lines().next().unwrap().parse().unwrap()
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("/usr/sbin/lsof").arg("-t").arg(self.data().join("agent.lock")).output().map(|o| {
+            for pid in String::from_utf8_lossy(&o.stdout).lines().filter(|p| **p != *std::process::id().to_string()) {
+                let _ = std::process::Command::new("kill").arg(pid).status();
+            }
+        });
+        // Que terminen los procesos de trabajo, que todavía escriben en la carpeta.
+        std::thread::sleep(Duration::from_millis(900));
+    }
+}
+
+struct Screen {
+    child: Child,
+    to: ChildStdin,
+    from: Lines<BufReader<ChildStdout>>,
+    cwd: String,
+}
+
+impl Screen {
+    async fn say(&mut self, v: Value) {
+        self.to.write_all(format!("{v}\n").as_bytes()).await.unwrap();
+    }
+
+    async fn send(&mut self, text: &str) {
+        self.say(json!({"type": "send", "chat": "c", "provider": "claude", "model": "opus", "mode": "ask", "effort": null, "ultracode": false, "cwd": self.cwd, "text": text, "attachments": [], "command": null})).await;
+    }
+
+    async fn open(&mut self) -> Value {
+        self.say(json!({"type": "open_chat", "cwd": self.cwd, "chat": "c"})).await;
+        self.until("history").await
+    }
+
+    /// El próximo de ese tipo.
+    async fn until(&mut self, kind: &str) -> Value {
+        let find = async {
+            loop {
+                let line = self.from.next_line().await.unwrap().expect("se cerró");
+                let v: Value = serde_json::from_str(&line).unwrap();
+                if v["type"] == kind {
+                    return v;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(15), find).await.unwrap_or_else(|_| panic!("no llegó {kind}"))
+    }
+
+    async fn close(mut self) {
+        drop(self.to);
+        tokio::time::timeout(Duration::from_secs(3), self.child.wait()).await.expect("no se cerró").unwrap();
+    }
+}
+
+fn texts(history: &Value) -> Vec<String> {
+    history["entries"].as_array().unwrap().iter().filter_map(|e| Some(e["text"].as_str().or(e["event"]["delta"].as_str())?.to_string())).collect()
+}
+
+#[tokio::test]
+async fn work_goes_on_without_a_window_and_the_permission_waits() {
+    let home = Home::new();
+    let mut a = home.screen();
+    a.send("permiso").await;
+    let id = a.until("permission").await["id"].clone();
+    a.close().await;
+    let mut b = home.screen();
+    let h = b.open().await;
+    assert_eq!((h["running"].clone(), texts(&h)), (json!(true), vec!["permiso".into()]));
+    assert_eq!(b.until("moded").await["mode"], "ask");
+    assert_eq!(b.until("permission").await["id"], id);
+    b.say(json!({"type": "decide", "chat": "c", "permission": id, "decision": "allow"})).await;
+    assert_eq!(b.until("ended").await["outcome"], "completed");
+    b.until("done").await;
+    assert!(std::fs::read_to_string(home.0.path().join("log")).unwrap().contains("\"allow\""));
+}
+
+#[tokio::test]
+async fn two_screens_show_the_same_conversation() {
+    let home = Home::new();
+    let (mut a, mut b) = (home.screen(), home.screen());
+    a.send("buenas").await;
+    a.until("done").await;
+    assert_eq!(texts(&b.open().await), ["buenas", "hola"]);
+    // Lo que se escribe en una aparece en la otra, con su respuesta.
+    a.send("permiso").await;
+    let asked = b.until("asked").await;
+    assert_eq!((asked["text"].clone(), asked["model"].clone()), (json!("permiso"), json!("opus")));
+    let id = b.until("permission").await["id"].clone();
+    a.until("permission").await;
+    b.say(json!({"type": "decide", "chat": "c", "permission": id, "decision": "allow"})).await;
+    assert_eq!(a.until("settled").await["id"], id);
+    a.until("done").await;
+    b.until("done").await;
+    a.say(json!({"type": "mode", "chat": "c", "mode": "bypass"})).await;
+    assert_eq!(b.until("moded").await["mode"], "bypass");
+    // Cerrarla en la que la empezó no la corta en la otra.
+    a.close().await;
+    b.send("otra").await;
+    assert_eq!(b.until("text").await["delta"], "hola");
+    b.until("done").await;
+    assert_eq!(texts(&home.screen().open().await), ["buenas", "hola", "permiso", "otra", "hola"]);
+}
+
+#[tokio::test]
+async fn if_the_agent_dies_another_one_starts_and_nothing_is_lost() {
+    let home = Home::new();
+    let mut a = home.screen();
+    a.send("buenas").await;
+    a.until("done").await;
+    let old = home.pid().await;
+    std::process::Command::new("kill").args(["-9", &old.to_string()]).status().unwrap();
+    a.send("otra").await;
+    a.until("done").await;
+    assert_ne!(home.pid().await, old);
+    assert_eq!(texts(&home.screen().open().await), ["buenas", "hola", "otra", "hola"]);
+}
+
+#[tokio::test]
+async fn it_tells_what_is_going_on_and_can_be_turned_off() {
+    let home = Home::new();
+    let mut link = agent::connect(&home.data(), &agent::Hello { watch: true, ..home.hello() }).await.unwrap();
+    let mut a = home.screen();
+    a.send("permiso").await;
+    a.until("permission").await;
+    let mut find = async |want: fn(&agent::Status) -> bool| loop {
+        let line = tokio::time::timeout(Duration::from_secs(10), link.rx.recv()).await.unwrap().unwrap();
+        let v: Value = serde_json::from_str(&line).unwrap();
+        let all: Vec<agent::Status> = serde_json::from_value(v["chats"].clone()).unwrap();
+        if all.iter().any(want) {
+            return all;
+        }
+    };
+    let all = find(|c| c.waiting && c.busy).await;
+    assert_eq!((all[0].title.as_str(), all[0].cwd.as_str(), all[0].seen), ("permiso", a.cwd.as_str(), true));
+    let old = home.pid().await;
+    link.tx.send(json!({"type": "quit"}).to_string()).unwrap();
+    // La pantalla deja de esperar y, al escribir de nuevo, lo vuelve a prender.
+    a.until("done").await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!agent::socket(&home.data()).exists());
+    a.send("buenas").await;
+    a.until("done").await;
+    assert_ne!(home.pid().await, old);
+}
+
+#[tokio::test]
+async fn a_newer_version_takes_over_without_cutting_the_work() {
+    let home = Home::new();
+    let data = home.data();
+    let old = tokio::spawn({
+        let data = data.clone();
+        async move { agent::serve(&data, 1).await }
+    });
+    while !agent::socket(&data).exists() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Una pantalla de la versión vieja, trabajando.
+    let mut link = agent::connect(&data, &agent::Hello { build: 1, ..home.hello() }).await.unwrap();
+    link.tx.send(json!({"type": "send", "chat": "v", "provider": "claude", "model": "opus", "mode": "ask", "effort": null, "ultracode": false, "cwd": home.0.path().join("p"), "text": "permiso", "attachments": [], "command": null}).to_string()).unwrap();
+    let mut until = async |kind: &str| loop {
+        let v: Value = serde_json::from_str(&tokio::time::timeout(Duration::from_secs(10), link.rx.recv()).await.unwrap().expect("se cortó")).unwrap();
+        if v["type"] == kind {
+            return v;
+        }
+    };
+    let id = until("permission").await["id"].clone();
+    let mut a = home.screen();
+    a.send("buenas").await;
+    a.until("done").await;
+    assert_ne!(home.pid().await, std::process::id() as u64);
+    link.tx.send(json!({"type": "decide", "chat": "v", "permission": id, "decision": "allow"}).to_string()).unwrap();
+    until("done").await;
+    tokio::time::timeout(Duration::from_secs(10), old).await.expect("el viejo no se cerró").unwrap().unwrap();
+}

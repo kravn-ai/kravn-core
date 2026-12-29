@@ -1,0 +1,37 @@
+/* Los colores que el editor le da al panel, para donde no hay editor: el navegador y la app. */
+:root {
+  color-scheme: light dark;
+  --vscode-font-family: system-ui, sans-serif;
+  --vscode-font-size: 13px;
+  --vscode-editor-font-family: ui-monospace, Menlo, monospace;
+  --vscode-foreground: light-dark(#3b3b3b, #cccccc);
+  --vscode-descriptionForeground: light-dark(#666666, #9d9d9d);
+  --vscode-errorForeground: light-dark(#c72e2e, #f88070);
+  --vscode-editorWarning-foreground: light-dark(#8a6100, #cca700);
+  --vscode-focusBorder: #c9892c;
+  --vscode-editor-background: light-dark(#ffffff, #1f1f1f);
+  --vscode-editorWidget-background: light-dark(#f8f8f8, #262626);
+  --vscode-widget-border: light-dark(#dddddd, #3c3c3c);
+  --vscode-panel-border: light-dark(#dddddd, #3c3c3c);
+  --vscode-widget-shadow: rgb(0 0 0 / .25);
+  --vscode-toolbar-hoverBackground: light-dark(#0000000f, #ffffff17);
+  --vscode-input-background: light-dark(#f5f5f5, #2b2b2b);
+  --vscode-input-foreground: light-dark(#3b3b3b, #cccccc);
+  --vscode-input-border: light-dark(#cecece, #3c3c3c);
+  --vscode-input-placeholderForeground: light-dark(#717171, #989898);
+  --vscode-menu-background: light-dark(#ffffff, #262626);
+  --vscode-menu-foreground: light-dark(#3b3b3b, #cccccc);
+  --vscode-list-activeSelectionBackground: light-dark(#f3e4cd, #4a3a22);
+  --vscode-list-activeSelectionForeground: light-dark(#1e1e1e, #ffffff);
+  --vscode-textLink-foreground: light-dark(#8a5a12, #e0a850);
+  --vscode-textCodeBlock-background: light-dark(#f0f0f0, #2b2b2b);
+  --vscode-testing-iconPassed: light-dark(#2e7d32, #73c991);
+  --vscode-gitDecoration-addedResourceForeground: light-dark(#2e7d32, #81b88b);
+  --vscode-gitDecoration-deletedResourceForeground: light-dark(#ad0707, #d98078);
+}
+html { background: var(--vscode-editor-background); }
+/* Los ajustes del navegador, que tapan el chat sin cerrarlo. */
+#browser { position: fixed; inset: auto 0 0; width: 100%; border: 0; background: var(--vscode-editor-background); }
+#browser[hidden] { display: none; }
+#opened { flex: none; margin: 8px 12px 0; padding: 6px 12px; font: inherit; color: var(--vscode-foreground); background: transparent; border: 1px solid #C9892C; border-radius: 6px; cursor: pointer; }
+#opened:focus-visible { outline: 2px solid #C9892C; outline-offset: 2px; }

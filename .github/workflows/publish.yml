@@ -1,0 +1,56 @@
+# What every Kravn repository does to publish a release, after its build passed. Called from each
+# release.yml: a tag publishes; a run by hand stops after the build, as a rehearsal.
+#
+# The release stays a draft until every file is up, so nobody downloads a half-published version.
+name: Publish
+
+on:
+  workflow_call:
+    inputs:
+      notes:
+        description: Text shown before the list of changes.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: files
+      - name: Write the checksums
+        run: cd files && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: files/*
+      - name: Create the draft with every file
+        env:
+          NOTES: ${{ inputs.notes }}
+        run: |
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            echo "::error::$TAG is already published. Publish a new version instead."
+            exit 1
+          fi
+          gh release delete "$TAG" --yes 2>/dev/null || true
+          gh release create "$TAG" --verify-tag --draft --title "$TAG" --notes "$NOTES" --generate-notes files/*
+      # A version with a suffix (1.2.0-beta.1) is published, but isn't the one people get by default.
+      - name: Promote it to production
+        run: |
+          case "$TAG" in
+            *-*) gh release edit "$TAG" --draft=false --prerelease ;;
+            *) gh release edit "$TAG" --draft=false --latest ;;
+          esac

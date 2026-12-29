@@ -1,0 +1,21 @@
+[package]
+name = "kravn-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+ignore = "0.4"
+kravn-computer = { path = "../../../kravn-computer", default-features = false }
+kravn-protocol = { path = "../kravn-protocol" }
+regex = "1"
+rquickjs = "0.15"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+toml = "0.9"
