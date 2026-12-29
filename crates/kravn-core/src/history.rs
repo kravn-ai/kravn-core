@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use anyhow::{bail, Context, Result};
-use kravn_protocol::{ChatInfo, Entry, Event, Hit, ProviderId, ASIDE};
+use kravn_protocol::{Attachment, ChatInfo, Entry, Event, Hit, ProviderId, ASIDE};
 use serde::{Deserialize, Serialize};
 
 /// Letras que se guardan de cada acción: alcanza para releerla sin copiar archivos enteros.
@@ -293,9 +293,9 @@ impl Log {
         Log { path: Some(path), pending: None, session }
     }
 
-    pub fn user(&mut self, provider: ProviderId, model: &str, text: &str) {
+    pub fn user(&mut self, provider: ProviderId, model: &str, text: &str, attachments: &[Attachment]) {
         self.flush();
-        self.write(&[Line::Model { provider, model: model.into() }, Line::Entry { entry: Entry::User { text: text.into(), at: Some(crate::peers::now()) } }]);
+        self.write(&[Line::Model { provider, model: model.into() }, Line::Entry { entry: Entry::User { text: text.into(), at: Some(crate::peers::now()), attachments: attachments.iter().filter(|a| a.chosen()).cloned().collect() } }]);
     }
 
     pub fn observe(&mut self, e: &Event) {
@@ -366,13 +366,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_message_keeps_what_the_user_attached() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("a.jsonl"), dir.path().join("b.jsonl"));
+        let image = Attachment::Image { name: "captura.png".into(), media_type: "image/png".into(), data: "AAAA".into() };
+        let file = |open| Attachment::File { path: "/x/a.rs".into(), from: None, to: None, open };
+        let mut log = Log::new(from.clone(), None);
+        log.user(ProviderId::Claude, "opus", "mirá", &[image.clone(), file(false), file(true)]);
+        log.user(ProviderId::Claude, "opus", "sin nada", &[]);
+        fork(&from, &to).unwrap();
+        for path in [&from, &to] {
+            let said: Vec<_> = read(path).unwrap().entries.into_iter().filter_map(|e| if let Entry::User { attachments, .. } = e { Some(attachments) } else { None }).collect();
+            // El que solo estaba abierto en el editor no lo adjuntó el usuario.
+            assert_eq!(said, [vec![image.clone(), file(false)], vec![]]);
+        }
+        // Las conversaciones viejas no los tienen.
+        assert!(matches!(serde_json::from_str(r#"{"kind":"user","text":"x"}"#).unwrap(), Entry::User { attachments, .. } if attachments.is_empty()));
+    }
+
+    #[test]
     fn moving_a_conversation_keeps_what_was_said_but_not_the_session() {
         let dir = tempfile::tempdir().unwrap();
         let (a, b) = (Path::new("/a"), Path::new("/b"));
         let from = path(dir.path(), a, "x").unwrap();
         std::fs::create_dir_all(from.parent().unwrap()).unwrap();
         let mut log = Log::new(from.clone(), None);
-        log.user(ProviderId::Claude, "opus", "hola");
+        log.user(ProviderId::Claude, "opus", "hola", &[]);
         log.session(Some("s1".into()));
         transfer(dir.path(), a, b, "x").unwrap();
         let saved = read(&path(dir.path(), b, "x").unwrap()).unwrap();
@@ -397,7 +416,7 @@ mod tests {
             let dir = base.path().join(name);
             std::fs::create_dir_all(&dir).unwrap();
             if chat {
-                Log::new(path(data.path(), &dir, "c").unwrap(), None).user(ProviderId::Claude, "opus", "hola");
+                Log::new(path(data.path(), &dir, "c").unwrap(), None).user(ProviderId::Claude, "opus", "hola", &[]);
             }
         }
         std::fs::remove_dir(base.path().join("borrada")).unwrap();
@@ -413,7 +432,7 @@ mod tests {
         let cwd = Path::new("/a/mi proyecto");
         let file = path(data.path(), cwd, "c-1").unwrap();
         let mut log = Log::new(file.clone(), None);
-        log.user(ProviderId::Claude, "opus", "  arreglá\nel ñandú ");
+        log.user(ProviderId::Claude, "opus", "  arreglá\nel ñandú ", &[]);
         log.session(Some("s1".into()));
         log.session(Some("s1".into()));
         for e in [text("ho"), text("la"), tool(false), tool(false), tool(true), text("fin"), Event::Done { chat: "c".into() }] {
@@ -422,7 +441,7 @@ mod tests {
         log.observe(&text("a medias"));
         drop(log);
         std::fs::OpenOptions::new().append(true).open(&file).unwrap().write_all(b"{\"line\":\"entr").unwrap();
-        Log::new(file.clone(), None).user(ProviderId::Claude, "opus", "después del corte");
+        Log::new(file.clone(), None).user(ProviderId::Claude, "opus", "después del corte", &[]);
         let mut saved = read(&file).unwrap();
         assert!(matches!(saved.entries.pop(), Some(Entry::User { text, .. }) if text == "después del corte"));
         assert_eq!((saved.model, saved.session.as_deref()), (Some((ProviderId::Claude, "opus".into())), Some("s1")));
@@ -456,7 +475,7 @@ mod tests {
         let cwd = Path::new("/a");
         let new = |id: &str, text: &str| {
             let file = path(data.path(), cwd, id).unwrap();
-            Log::new(file.clone(), None).user(ProviderId::Codex, "m", text);
+            Log::new(file.clone(), None).user(ProviderId::Codex, "m", text, &[]);
             file
         };
         let old = new("c", "Arreglá la\nFUNCIÓN que suma los números del carrito cuando hay descuentos por cantidad");
@@ -484,7 +503,7 @@ mod tests {
         let cwd = Path::new("/a");
         let (file, copy) = (path(data.path(), cwd, "c").unwrap(), path(data.path(), cwd, "d").unwrap());
         let mut log = Log::new(file.clone(), None);
-        log.user(ProviderId::Codex, "m", "hola");
+        log.user(ProviderId::Codex, "m", "hola", &[]);
         log.session(Some("s1".into()));
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(500);
         File::options().append(true).open(&file).unwrap().set_modified(old).unwrap();
@@ -505,7 +524,7 @@ mod tests {
 
     #[test]
     fn transcript_keeps_the_latest() {
-        let entry = |t: &str| Entry::User { text: t.into(), at: None };
+        let entry = |t: &str| Entry::User { text: t.into(), at: None, attachments: vec![] };
         let all = [entry("viejo"), entry(&"x".repeat(50)), Entry::Event { event: text("respuesta") }];
         let t = transcript(&all, 80).unwrap();
         assert!(!t.contains("viejo") && t.contains("Usuario: xxx") && t.contains("Asistente: respuesta"), "{t}");

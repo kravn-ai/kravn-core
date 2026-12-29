@@ -137,9 +137,13 @@ async fn two_screens_show_the_same_conversation() {
     a.until("done").await;
     assert_eq!(texts(&b.open().await), ["buenas", "hola"]);
     // Lo que se escribe en una aparece en la otra, con su respuesta.
-    a.send("permiso").await;
+    let image = json!({"type": "image", "name": "captura.png", "media_type": "image/png", "data": "iVBORw0KGgo="});
+    let open = json!({"type": "file", "path": "/x/a.rs", "from": null, "to": null, "open": true});
+    a.say(json!({"type": "send", "chat": "c", "provider": "claude", "model": "opus", "mode": "ask", "effort": null, "ultracode": false, "cwd": a.cwd, "text": "permiso", "attachments": [image, open], "command": null, "isolated": false})).await;
     let asked = b.until("asked").await;
     assert_eq!((asked["text"].clone(), asked["model"].clone()), (json!("permiso"), json!("opus")));
+    // La otra pantalla ve la captura, y no el archivo que solo estaba abierto en el editor.
+    assert_eq!(asked["attachments"], json!([image]));
     let id = b.until("permission").await["id"].clone();
     a.until("permission").await;
     b.say(json!({"type": "decide", "chat": "c", "permission": id, "decision": "allow"})).await;

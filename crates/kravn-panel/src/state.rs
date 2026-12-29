@@ -1,11 +1,12 @@
 //! Estado de una conversación, sin nada de interfaz.
 
 use kravn_say::say;
-use kravn_protocol::{Change, Entry, Event, Outcome, Proposed, Question, Task, TaskStatus};
+use kravn_protocol::{Attachment, Change, Entry, Event, Outcome, Proposed, Question, Task, TaskStatus};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Body {
-    User(String),
+    /// Los adjuntos se comparten: la conversación se copia en cada cambio, y una imagen pesa.
+    User(String, std::sync::Arc<[Attachment]>),
     /// Lo que escribió otra conversación.
     Peer { from: String, model: String, text: String },
     Assistant(String),
@@ -179,16 +180,16 @@ impl ChatState {
         self.items.push(Item { key: self.items.len(), version: 0, at: None, body });
     }
 
-    fn said(&mut self, text: String, at: Option<u64>) {
-        self.push(Body::User(text));
+    fn said(&mut self, text: String, at: Option<u64>, attachments: Vec<Attachment>) {
+        self.push(Body::User(text, attachments.into()));
         self.items.last_mut().unwrap().at = at;
     }
 
-    pub fn user(&mut self, text: String, at: u64) {
+    pub fn user(&mut self, text: String, at: u64, attachments: Vec<Attachment>) {
         if self.tasks.iter().all(|t| t.status == TaskStatus::Completed) {
             self.tasks.clear();
         }
-        self.said(text, Some(at));
+        self.said(text, Some(at), attachments);
         self.busy = true;
     }
 
@@ -199,7 +200,7 @@ impl ChatState {
         s.stamp = LOADED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         for e in entries {
             match e {
-                Entry::User { text, at } => s.said(text, at),
+                Entry::User { text, at, attachments } => s.said(text, at, attachments),
                 Entry::Event { event } => s.apply(event),
             }
         }
@@ -283,7 +284,7 @@ impl ChatState {
             }
             Event::Message { from, model, text, .. } => self.push(Body::Peer { from, model, text }),
             Event::Started { .. } => self.busy = true,
-            Event::Asked { text, .. } => self.user(text, (js_sys::Date::now() / 1000.0) as u64),
+            Event::Asked { text, attachments, .. } => self.user(text, (js_sys::Date::now() / 1000.0) as u64, attachments),
             Event::Settled { id, .. } => self.answered(&id),
             Event::Error { message, .. } => self.push(Body::Error(say(&message))),
             Event::Ended { outcome, seconds, .. } => self.push(Body::Ended(outcome, seconds)),
@@ -309,11 +310,11 @@ mod tests {
     #[test]
     fn says_how_long_it_has_been_working() {
         let mut s = ChatState::default();
-        s.user("uno".into(), 100);
+        s.user("uno".into(), 100, vec![]);
         s.apply(Event::Ended { chat: "c".into(), outcome: Outcome::Completed, seconds: 5 });
         assert_eq!(began(&s.items), None);
-        s.user("dos".into(), 200);
-        s.user("apurate".into(), 260);
+        s.user("dos".into(), 200, vec![]);
+        s.user("apurate".into(), 260, vec![]);
         assert_eq!(began(&s.items), Some(200));
         assert_eq!(working(65, 5), "Trabajando… 1 min 5 s");
         assert_eq!(working(700, 600), "Trabajando… 11 min 40 s · el paso actual lleva 10 min");
@@ -346,7 +347,7 @@ mod tests {
 
     #[test]
     fn a_saved_conversation_looks_the_same_and_is_not_busy() {
-        let s = ChatState::restore(vec![Entry::User { text: "hola".into(), at: None }, Entry::Event { event: text("qué tal") }, Entry::User { text: "chau".into(), at: None }]);
+        let s = ChatState::restore(vec![Entry::User { text: "hola".into(), at: None, attachments: vec![] }, Entry::Event { event: text("qué tal") }, Entry::User { text: "chau".into(), at: None, attachments: vec![] }]);
         assert_eq!(s.items.iter().map(|i| i.key).collect::<Vec<_>>(), [0, 1, 2]);
         assert_eq!(s.items[1].body, Body::Assistant("qué tal".into()));
         assert!(!s.busy);
@@ -382,7 +383,7 @@ mod tests {
     #[test]
     fn steps_fold_together_and_each_day_is_marked_once() {
         let tool = |id: &str| Entry::Event { event: Event::Tool { chat: "c".into(), id: id.into(), title: "t".into(), detail: String::new(), done: true, ok: true, about: String::new(), output: String::new() } };
-        let user = |at| Entry::User { text: "x".into(), at: Some(at) };
+        let user = |at| Entry::User { text: "x".into(), at: Some(at), attachments: vec![] };
         let s = ChatState::restore(vec![user(10), tool("1"), tool("2"), Entry::Event { event: text("a") }, tool("3"), user(80_000), user(86_390)]);
         let see = |compact, offset| rows(&s.items, compact, offset).iter().map(|r| (r.items.len(), r.steps, r.new_day)).collect::<Vec<_>>();
         assert_eq!(see(true, 0), [(1, false, true), (2, true, false), (1, false, false), (1, true, false), (1, false, false), (1, false, false)]);
@@ -396,10 +397,10 @@ mod tests {
         let mut s = ChatState::default();
         let list = |status| Event::Tasks { chat: "c".into(), tasks: vec![Task { text: "t".into(), status }] };
         s.apply(list(TaskStatus::InProgress));
-        s.user("x".into(), 1);
+        s.user("x".into(), 1, vec![]);
         assert_eq!(s.tasks.len(), 1);
         s.apply(list(TaskStatus::Completed));
-        s.user("y".into(), 1);
+        s.user("y".into(), 1, vec![]);
         assert!(s.tasks.is_empty());
         s.apply(Event::Usage { chat: "c".into(), used: 50, window: 200 });
         assert_eq!(s.used(), Some(25));
@@ -415,7 +416,7 @@ mod tests {
     #[test]
     fn done_clears_pending_permission() {
         let mut s = ChatState::default();
-        s.user("x".into(), 1);
+        s.user("x".into(), 1, vec![]);
         s.apply(Event::Permission { chat: "c".into(), id: "1".into(), title: "t".into(), detail: "d".into(), files: vec![] });
         assert_eq!(s.asks.len(), 1);
         s.apply(Event::Done { chat: "c".into() });

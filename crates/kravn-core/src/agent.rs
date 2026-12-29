@@ -376,7 +376,8 @@ impl Agent {
                 let Some(worker) = self.owner(&chat, me) else {
                     return self.send(me, &json!({"type": "done", "chat": chat}).to_string());
                 };
-                self.others(&chat, me, json!({"type": "asked", "chat": chat, "text": v["text"], "provider": v["provider"], "model": v["model"], "mode": v["mode"]}));
+                let shown: Vec<&Value> = v["attachments"].as_array().into_iter().flatten().filter(|a| a["open"] != true).collect();
+                self.others(&chat, me, json!({"type": "asked", "chat": chat, "text": v["text"], "provider": v["provider"], "model": v["model"], "mode": v["mode"], "attachments": shown}));
                 let first = || text(&v, "text").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
                 let l = self.live.entry(chat).or_insert_with(|| Live { worker, cwd: text(&v, "cwd"), title: first(), busy: true, mode: Value::Null, pending: vec![], since: Instant::now() });
                 (l.worker, l.busy, l.mode) = (worker, true, v["mode"].clone());

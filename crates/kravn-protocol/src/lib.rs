@@ -54,6 +54,13 @@ pub enum Attachment {
     Image { name: String, media_type: String, data: String },
 }
 
+impl Attachment {
+    /// Lo agregó el usuario. El archivo abierto en el editor lo agrega Kravn, y no se muestra en el mensaje.
+    pub fn chosen(&self) -> bool {
+        !matches!(self, Attachment::File { open: true, .. })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProviderStatus {
     pub provider: ProviderId,
@@ -283,7 +290,8 @@ pub struct Outside {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Entry {
     /// `at`: segundos desde 1970. Falta en las conversaciones viejas.
-    User { text: String, #[serde(default)] at: Option<u64> },
+    /// `attachments`: lo que el usuario adjuntó, con las imágenes adentro, para volver a verlo.
+    User { text: String, #[serde(default)] at: Option<u64>, #[serde(default, skip_serializing_if = "Vec::is_empty")] attachments: Vec<Attachment> },
     Event { event: Event },
 }
 
@@ -316,7 +324,7 @@ pub enum Event {
         /// Sigue trabajando desde antes de cerrar el editor.
         #[serde(default)] running: bool, #[serde(default)] isolated: bool },
     /// El usuario escribió en esta conversación desde otra pantalla.
-    Asked { chat: String, text: String, provider: ProviderId, model: String, mode: Mode },
+    Asked { chat: String, text: String, provider: ProviderId, model: String, mode: Mode, #[serde(default)] attachments: Vec<Attachment> },
     /// Los permisos con los que trabaja, elegidos desde otra pantalla.
     Moded { chat: String, mode: Option<Mode> },
     /// Qué proceso hace el trabajo de esta pantalla.

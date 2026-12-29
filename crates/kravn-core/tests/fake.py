@@ -35,7 +35,7 @@ for line in sys.stdin:
         elif i in (77, 78): out({"method": "turn/completed", "params": {"turn": {}}})
     else:
         if d["type"] == "user":
-            text = d["message"]["content"][0]["text"]
+            text = d["message"]["content"][0]["text"].split("\n\nArchivo abierto")[0]
             two = text == "dos permisos"
             if text in ("permiso", "dos permisos"):
                 out({"type": "control_request", "request_id": "r1", "session_id": "s1", "request": {"subtype": "can_use_tool", "tool_name": "Write", "input": {"file_path": "a.txt", "content": "ñ"}}})

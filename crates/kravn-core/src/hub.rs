@@ -679,7 +679,7 @@ async fn run_chat(factory: Factory, events: Events, imported: Arc<Mutex<Vec<Stri
                 };
                 if read {
                     peer.wakes.store(0, SeqCst);
-                    log.lock().unwrap().user(*provider, model, text);
+                    log.lock().unwrap().user(*provider, model, text, attachments);
                 } else {
                     queued.push_back(r);
                 }
@@ -744,7 +744,7 @@ async fn run_chat(factory: Factory, events: Events, imported: Arc<Mutex<Vec<Stri
                     let asked = if woken { news.iter().map(|n| n.1.as_str()).collect::<Vec<_>>().join("\n") } else { text.clone() };
                     let news = news.into_iter().map(|n| n.0).collect::<Vec<_>>().join("\n\n");
                     if !woken && !again {
-                        log.lock().unwrap().user(provider, &model, &text);
+                        log.lock().unwrap().user(provider, &model, &text, &attachments);
                     }
                     let aside = chat.starts_with(ASIDE);
                     if let Some(root) = root.as_ref().filter(|_| !aside && !is_compact(&text)) {

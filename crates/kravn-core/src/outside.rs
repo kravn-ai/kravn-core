@@ -99,7 +99,7 @@ struct Parsed {
 impl Parsed {
     fn user(&mut self, text: &str, at: Option<u64>) {
         if !text.trim().is_empty() {
-            self.entries.push(Entry::User { text: text.trim().into(), at });
+            self.entries.push(Entry::User { text: text.trim().into(), at, attachments: vec![] });
         }
     }
 

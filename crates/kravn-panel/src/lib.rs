@@ -591,7 +591,7 @@ fn App() -> impl IntoView {
         last_top.set_value(top);
     };
     Effect::new(move |before: Option<usize>| {
-        let asked = state.with(|s| s.items.iter().filter(|i| matches!(i.body, Body::User(_))).count());
+        let asked = state.with(|s| s.items.iter().filter(|i| matches!(i.body, Body::User(..))).count());
         // Lo que manda el usuario se ve siempre, aunque haya estado leyendo más arriba.
         if before.is_some_and(|b| asked > b) {
             following.set_value(true);
@@ -712,7 +712,7 @@ fn App() -> impl IntoView {
             return;
         }
         let first = aside_state.with_untracked(|s| s.items.is_empty());
-        aside_state.update(|s| s.user(text.clone(), now()));
+        aside_state.update(|s| s.user(text.clone(), now(), vec![]));
         aside_draft.set(String::new());
         if first {
             let about = quote.get_untracked();
@@ -846,7 +846,8 @@ fn App() -> impl IntoView {
         }
         save("chat", &chat_id());
         suggestion.set(None);
-        state.update(|s| s.user(text.clone(), now()));
+        let shown = attachments.iter().filter(|a| a.chosen()).cloned().collect();
+        state.update(|s| s.user(text.clone(), now(), shown));
         draft.set(String::new());
         attached.set(vec![]);
         // La extensión completa `cwd` con la carpeta abierta.
@@ -958,10 +959,27 @@ fn App() -> impl IntoView {
         });
     };
 
+    // Una imagen adjunta, que se agranda al tocarla.
+    let picture = move |a: &Attachment| {
+        let Attachment::Image { name, media_type, data } = a else { return None };
+        let (label, src) = (name.clone(), format!("data:{media_type};base64,{data}"));
+        let shown = (label.clone(), src.clone());
+        Some(view! {
+            <button class="open" title=label.clone() on:click=move |_| {
+                zoomed.set(Some(shown.clone()));
+                if let Some(d) = zoom.get_untracked() { let _ = d.show_modal(); }
+            }><img src=src alt=label.clone() /></button>
+        })
+    };
     // Cada elemento de la conversación.
     let show = move |item: Item| -> AnyView {
         match item.body {
-                    Body::User(t) => view! { <div class="user" class:command=compose::command(&t).is_some()>{
+                    Body::User(t, files) => view! { <div class="user" class:command=compose::command(&t).is_some()>{
+                        (!files.is_empty()).then(|| view! { <div class="chips">{files.iter().map(|a| match picture(a) {
+                            Some(p) => view! { <span class="thumb">{p}</span> }.into_any(),
+                            None => view! { <span class="chip">{attachment_label(a)}</span> }.into_any(),
+                        }).collect_view()}</div> })
+                    }{
                         match compose::command(&t) {
                             Some((name, rest)) => view! {
                                 <span class="invoked" title=say("Comando enviado")><span inner_html=icon::COMMAND></span>{name.to_string()}</span>
@@ -1224,7 +1242,7 @@ fn App() -> impl IntoView {
                 </div>
             }
         })}
-        <Show when=move || state.with(|s| s.items.iter().filter(|i| matches!(i.body, Body::User(_))).count() > 1)>
+        <Show when=move || state.with(|s| s.items.iter().filter(|i| matches!(i.body, Body::User(..))).count() > 1)>
             <div class="jump">
                 <button class="icon" title=say("Tu mensaje anterior (Alt+↑)") aria-label=say("Tu mensaje anterior") on:click=move |_| if let Some(el) = log.get_untracked() { jump(&el, false) } inner_html=icon::UP></button>
                 <button class="icon down" title=say("Tu mensaje siguiente (Alt+↓)") aria-label=say("Tu mensaje siguiente") on:click=move |_| if let Some(el) = log.get_untracked() { jump(&el, true) } inner_html=icon::UP></button>
@@ -1235,7 +1253,7 @@ fn App() -> impl IntoView {
                 <div class="line"><strong>{say("Pregunta aparte")}</strong><span class="grow"></span><button class="icon" title=say("Cerrar") aria-label=say("Cerrar") on:click=move |_| close_aside() inner_html=icon::CLOSE></button></div>
                 <div class="aside-log">
                     {move || Some(quote.get()).filter(|q| !q.is_empty()).map(|q| view! { <blockquote>{q}</blockquote> })}
-                    {move || aside_state.with(|s| s.items.clone()).into_iter().filter(|i| matches!(i.body, Body::User(_) | Body::Assistant(_) | Body::Error(_))).map(show).collect_view()}
+                    {move || aside_state.with(|s| s.items.clone()).into_iter().filter(|i| matches!(i.body, Body::User(..) | Body::Assistant(_) | Body::Error(_))).map(show).collect_view()}
                     <Show when=move || aside_state.with(|s| s.busy)><div class="step working" role="status">{say("Pensando…")}</div></Show>
                 </div>
                 <input placeholder=say("No queda en la conversación ni cambia archivos") aria-label=say("Tu pregunta") prop:value=move || aside_draft.get() on:input=move |e| aside_draft.set(event_target_value(&e))
@@ -1505,17 +1523,12 @@ fn App() -> impl IntoView {
                         {move || attached.get().into_iter().enumerate().map(|(i, a)| {
                             let label = attachment_label(&a);
                             let remove = move |_| attached.update(|v| { v.remove(i); });
-                            let Attachment::Image { name, media_type, data } = a else {
+                            let Some(image) = picture(&a) else {
                                 return view! { <button class="chip" title=say("Quitar") on:click=remove>{label}" ×"</button> }.into_any();
                             };
-                            let src = format!("data:{media_type};base64,{data}");
-                            let shown = src.clone();
                             view! {
                                 <span class="thumb">
-                                    <button class="open" title=label.clone() on:click=move |_| {
-                                        zoomed.set(Some((name.clone(), shown.clone())));
-                                        if let Some(d) = zoom.get_untracked() { let _ = d.show_modal(); }
-                                    }><img src=src alt=label.clone() /></button>
+                                    {image}
                                     <button class="remove" title=say("Quitar") aria-label=say("Quitar") on:click=remove>"×"</button>
                                 </span>
                             }.into_any()
