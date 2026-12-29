@@ -571,15 +571,47 @@ fn App() -> impl IntoView {
         request(&Request::OpenChat { cwd: String::new(), chat: id });
     }
 
-    // Seguir la respuesta, salvo que el usuario haya subido a leer.
+    // Seguir la respuesta, salvo que el usuario haya subido a leer. No alcanza con mirar cuánto falta para el
+    // final: un texto largo o la lista de tareas lo alejan de golpe sin que nadie haya subido.
+    let following = StoredValue::new(true);
+    let last_top = StoredValue::new(0);
+    let follow = move || {
+        if let Some(el) = log.get_untracked().filter(|_| following.get_value()) {
+            el.set_scroll_top(el.scroll_height());
+        }
+    };
+    let scrolled = move || {
+        let Some(el) = log.get_untracked() else { return };
+        let top = el.scroll_top();
+        if el.scroll_height() - top - el.client_height() < 40 {
+            following.set_value(true);
+        } else if top < last_top.get_value() {
+            following.set_value(false);
+        }
+        last_top.set_value(top);
+    };
+    Effect::new(move |before: Option<usize>| {
+        let asked = state.with(|s| s.items.iter().filter(|i| matches!(i.body, Body::User(_))).count());
+        // Lo que manda el usuario se ve siempre, aunque haya estado leyendo más arriba.
+        if before.is_some_and(|b| asked > b) {
+            following.set_value(true);
+        }
+        request_animation_frame(follow);
+        asked
+    });
+    // Lo que aparece debajo del chat (tareas, permisos, un pedido largo) lo achica.
     Effect::new(move |_| {
-        state.track();
         if let Some(el) = log.get() {
-            if el.scroll_height() - el.scroll_top() - el.client_height() < 160 {
-                request_animation_frame(move || el.set_scroll_top(el.scroll_height()));
+            let resized = Closure::<dyn FnMut()>::new(follow);
+            if let Ok(o) = web_sys::ResizeObserver::new(resized.as_ref().unchecked_ref()) {
+                o.observe(&el);
             }
+            // Vive tanto como el panel.
+            resized.forget();
         }
     });
+    // Al terminar, la lista de tareas deja el lugar a la respuesta.
+    let tasks_open = Memo::new(move |_| state.with(|s| s.busy && s.tasks.iter().any(|t| t.status != TaskStatus::Completed)));
 
     let commands = Memo::new(move |_| {
         let mut all = vec![Command { name: NEW_CHAT.into(), description: say("Empezar una conversación nueva"), hint: String::new(), path: None, source: String::new(), inject: false, workflow: false }];
@@ -1144,7 +1176,10 @@ fn App() -> impl IntoView {
             let (x, y) = (e.client_x(), e.client_y());
             // El editor actualiza la selección después de soltar.
             request_animation_frame(move || picked.set(picked_text().map(|t| (t, x, y))));
-        } on:scroll=move |_| if picked.with_untracked(Option::is_some) { picked.set(None) }>
+        } on:scroll=move |_| {
+            scrolled();
+            if picked.with_untracked(Option::is_some) { picked.set(None) }
+        }>
             <Show when=move || state.with(|s| s.items.is_empty())>
                 <div class="empty">
                     <span class="logo big" inner_html=LOGO></span>
@@ -1295,7 +1330,7 @@ fn App() -> impl IntoView {
             <Questions asked=asked on_answer=answer/>
         </For>
         <Show when=move || state.with(|s| !s.tasks.is_empty())>
-            <details class="tasks" open=true>
+            <details class="tasks" prop:open=tasks_open>
                 <summary>{move || state.with(|s| say(&format!("Tareas: {} de {}", s.tasks.iter().filter(|t| t.status == TaskStatus::Completed).count(), s.tasks.len())))}</summary>
                 <ul>
                     {move || state.with(|s| s.tasks.clone()).into_iter().map(|t| {
