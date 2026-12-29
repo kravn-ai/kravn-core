@@ -1,12 +1,9 @@
 name: Set up a Kravn build
 description: >-
   Rust and its tools, the sibling repositories next to this one (they are found by relative
-  path) and, in a release, the version of the tag.
+  path, and the check of languages reads the texts of all of them) and, in a release, the version of the tag.
 
 inputs:
-  siblings:
-    description: Repositories of kravn-ai to clone next to this one, separated by spaces.
-    default: ""
   tools:
     description: Cargo tools to install, for taiki-e/install-action.
     default: wasm-bindgen@0.2.131
@@ -20,11 +17,10 @@ runs:
     # A release takes the siblings from the same tag, if they have it; otherwise, from main.
     - name: Clone the sibling repositories
       shell: bash
-      env:
-        SIBLINGS: ${{ inputs.siblings }}
       run: |
         cd "$GITHUB_WORKSPACE/.."
-        for repo in $SIBLINGS; do
+        for repo in kravn-computer kravn-core kravn-extension kravn-code kravn-local; do
+          [ "$repo" != "${GITHUB_REPOSITORY#*/}" ] || continue
           url="https://github.com/kravn-ai/$repo.git"
           ref=main
           if [ "$GITHUB_REF_TYPE" = tag ] && git ls-remote --exit-code --tags "$url" "refs/tags/$GITHUB_REF_NAME" >/dev/null; then
