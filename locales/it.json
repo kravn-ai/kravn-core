@@ -473,5 +473,6 @@
  "No hay otras abiertas": "Nessun’altra aperta",
  "trabajando": "al lavoro",
  "libre": "libera",
- "fuera de Kravn": "fuori da Kravn"
+ "fuera de Kravn": "fuori da Kravn",
+ "Aviso: se cortaron agentes sin terminar, y el modelo ya lo sabe: {}": "Avviso: alcuni agenti sono stati interrotti prima di finire e il modello lo sa già: {}"
 }

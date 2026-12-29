@@ -26,7 +26,7 @@ fn rig(kind: &str) -> Rig {
     let p = match kind {
         "codex" => Provider::Codex(Codex::new(Launch { bin, args: vec![], codex_home: None, model_provider: None }, tx, Default::default())),
         "local" => Provider::Codex(Codex::new(Launch { bin, args: vec![], codex_home: None, model_provider: Some("ollama".into()) }, tx, Default::default())),
-        _ => Provider::Claude(Claude::new(bin, tx, Default::default())),
+        _ => Provider::Claude(Claude::new(bin, dir.path().into(), tx, Default::default())),
     };
     Rig { dir, p, rx }
 }
@@ -368,6 +368,40 @@ async fn claude_is_not_done_while_its_agents_work() {
     assert!(r.p.steer("sigue").await);
     let end = r.until_done().await;
     assert_eq!((helpers(&end).len(), text(&end).as_str()), (1, "hola"));
+}
+
+#[tokio::test]
+async fn claude_waits_for_an_agent_it_resumed() {
+    let mut r = rig("claude");
+    let agents = r.dir.path().join(".claude/projects/x/s1/subagents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("agent-t9.meta.json"), r#"{"toolUseId":"a9"}"#).unwrap();
+    std::fs::write(r.dir.path().join(".claude/projects/x/s1.jsonl"), "").unwrap();
+    r.ask("retomá").await;
+    let all = r.until_done().await;
+    assert_eq!(helpers(&all).last().unwrap(), &("Agente Parte 9 · general-purpose".into(), "seguí\n\n· $ ls".into(), true, true), "{all:?}");
+    let ended = all.iter().position(|e| matches!(e, Event::Tool { id, done: true, .. } if id == "agent-m1")).unwrap();
+    assert!(all[ended..].iter().any(|e| matches!(e, Event::Text { .. })), "terminó antes que su agente");
+}
+
+#[tokio::test]
+async fn claude_learns_which_agents_were_cut() {
+    let mut r = rig("claude");
+    r.ask("hola").await;
+    r.until_done().await;
+    let project = r.dir.path().join(".claude/projects/x");
+    std::fs::create_dir_all(&project).unwrap();
+    let launched = json!({"type": "user", "toolUseResult": {"status": "async_launched", "agentId": "t7", "description": "Motores"}, "message": {"content": []}});
+    std::fs::write(project.join("s1.jsonl"), format!("{launched}\n")).unwrap();
+    // Otro modo reinicia el programa y retoma la conversación.
+    let cwd = r.dir.path().to_path_buf();
+    r.say("cortados", Mode::Plan, cwd).await;
+    let all = r.until_done().await;
+    assert_eq!(text(&all), "hola", "se dio por terminado antes de contestar");
+    assert_eq!(helpers(&all).last().map(|h| (h.0.as_str(), h.2, h.3)), Some(("Agente Motores · Claude", true, false)));
+    let asked = r.log().into_iter().rev().find(|v| v["type"] == "user").unwrap();
+    let last = asked["message"]["content"].as_array().unwrap().last().unwrap()["text"].as_str().unwrap().to_string();
+    assert!(last.contains("«Motores» (t7)") && last.contains("no los esperes"), "{last}");
 }
 
 #[tokio::test]

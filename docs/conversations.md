@@ -48,6 +48,9 @@ takes several minutes. It decides; you do not have to ask for it.
   of the current request, with its last step and whether it finished, and the other open
   sessions of the project. Choose one to go to it. Claude Code sessions outside Kravn are
   listed too, but cannot be opened from here.
+- If Claude's agents are cut because the program that ran them closed, the next message says
+  so: the model is told which ones, so it does not wait for them, and the chat and the list
+  show them as not done. It can resume them where they were.
 - The request is not marked as completed until Claude's agents finish. Those GPT did not
   wait for are stopped, because nobody would read their result.
 - Codex opens agents only when asked, unless `multi_agent_mode_hint_text` says otherwise.

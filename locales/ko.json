@@ -473,5 +473,6 @@
  "No hay otras abiertas": "열려 있는 다른 세션이 없습니다",
  "trabajando": "작업 중",
  "libre": "대기 중",
- "fuera de Kravn": "Kravn 외부"
+ "fuera de Kravn": "Kravn 외부",
+ "Aviso: se cortaron agentes sin terminar, y el modelo ya lo sabe: {}": "알림: 일부 에이전트가 끝나기 전에 중단되었으며 모델도 이미 알고 있습니다: {}"
 }

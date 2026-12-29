@@ -473,5 +473,6 @@
  "No hay otras abiertas": "他に開いているものはありません",
  "trabajando": "作業中",
  "libre": "待機中",
- "fuera de Kravn": "Kravn の外"
+ "fuera de Kravn": "Kravn の外",
+ "Aviso: se cortaron agentes sin terminar, y el modelo ya lo sabe: {}": "お知らせ: 完了前に中断されたエージェントがあり、モデルには伝えてあります: {}"
 }

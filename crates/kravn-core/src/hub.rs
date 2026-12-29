@@ -363,7 +363,7 @@ impl Factory {
         Ok(match provider {
             ProviderId::Claude => {
                 let bin = detect::find_claude(&self.env).context("Claude Code no está instalado")?;
-                Provider::Claude(Claude::new(bin, events, session))
+                Provider::Claude(Claude::new(bin, self.env.home.clone(), events, session))
             }
             ProviderId::Codex => {
                 let bin = detect::find_codex(&self.env).context("Codex no está instalado")?;

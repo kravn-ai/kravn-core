@@ -473,5 +473,6 @@
  "No hay otras abiertas": "没有其他打开的会话",
  "trabajando": "工作中",
  "libre": "空闲",
- "fuera de Kravn": "在 Kravn 之外"
+ "fuera de Kravn": "在 Kravn 之外",
+ "Aviso: se cortaron agentes sin terminar, y el modelo ya lo sabe: {}": "提示：有智能体在完成前被中断，模型已经知道：{}"
 }

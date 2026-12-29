@@ -1,5 +1,5 @@
 """Programa simulado. argv[1]: 'codex' o 'claude'. Registra lo recibido en $FAKE_LOG."""
-import json, os, sys
+import json, os, sys, time
 log = open(os.environ["FAKE_LOG"], "a")
 def out(o): print(json.dumps(o), flush=True)
 def note(o): log.write(json.dumps(o) + "\n"); log.flush()
@@ -66,6 +66,17 @@ for line in sys.stdin:
                 out({"type": "result", "session_id": "s1", "is_error": False})
                 last = "a2"
                 continue
+            if text == "retomá":
+                # Un agente que ya había terminado: arranca con la acción del mensaje, y sus pasos nombran a la que lo abrió.
+                out({"type": "assistant", "parent_tool_use_id": None, "message": {"content": [{"type": "tool_use", "id": "m1", "name": "SendMessage", "input": {"to": "t9", "message": "seguí"}}]}})
+                out({"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "t9", "tool_use_id": "m1", "task_type": "local_agent", "description": "Parte 9", "subagent_type": "general-purpose", "prompt": "seguí"})
+                out({"type": "user", "parent_tool_use_id": None, "message": {"content": [{"type": "tool_result", "tool_use_id": "m1", "content": "{\"success\":true}"}]}})
+                out({"type": "result", "session_id": "s1", "is_error": False})
+                out({"type": "assistant", "parent_tool_use_id": "a9", "message": {"content": [{"type": "tool_use", "id": "b9", "name": "Bash", "input": {"command": "ls"}}]}})
+                time.sleep(0.3)
+                out({"type": "system", "subtype": "task_notification", "tool_use_id": "m1", "task_id": "t9", "status": "completed"})
+            if text == "cortados":
+                out({"type": "result", "session_id": "s1", "is_error": False, "num_turns": 0, "origin": {"kind": "task-notification"}})
             if text == "sigue":
                 out({"type": "system", "subtype": "task_notification", "tool_use_id": "a2", "task_id": "ta2", "status": "completed"})
             if text == "comandos":

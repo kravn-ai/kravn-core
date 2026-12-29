@@ -2,6 +2,7 @@
 
 pub mod chat_only;
 pub mod claude;
+mod cut;
 pub mod codex;
 
 use std::path::PathBuf;
@@ -51,11 +52,13 @@ pub(crate) struct Helper {
     pub turn: Option<String>,
     /// Figuró entre lo que corre en segundo plano.
     pub listed: bool,
+    /// La acción que lo abrió, si después se lo retomó con un mensaje: sus pasos siguen nombrándola.
+    pub opener: Option<String>,
 }
 
 impl Helper {
     pub fn new(id: &str, name: &str, kind: &str, task: String) -> Self {
-        Helper { id: format!("agent-{id}"), title: format!("Agente {name} · {kind}"), task, steps: vec![], answer: String::new(), running: true, turn: None, listed: false }
+        Helper { id: format!("agent-{id}"), title: format!("Agente {name} · {kind}"), task, steps: vec![], answer: String::new(), running: true, turn: None, listed: false, opener: None }
     }
 
     /// Para saber quién pide un permiso.

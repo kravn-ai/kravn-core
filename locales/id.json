@@ -473,5 +473,6 @@
  "No hay otras abiertas": "Tidak ada yang lain terbuka",
  "trabajando": "bekerja",
  "libre": "menganggur",
- "fuera de Kravn": "di luar Kravn"
+ "fuera de Kravn": "di luar Kravn",
+ "Aviso: se cortaron agentes sin terminar, y el modelo ya lo sabe: {}": "Pemberitahuan: beberapa agen terputus sebelum selesai, dan model sudah mengetahuinya: {}"
 }

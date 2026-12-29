@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
+use super::cut::{self, Cut};
 use super::{Changed, Events, Helper, Session, Turn};
 use crate::host;
 use crate::process::JsonProcess;
@@ -23,6 +24,9 @@ pub struct Claude {
     events: Events,
     conn: Option<Conn>,
     session: Session,
+    home: PathBuf,
+    /// Agentes que se cortaron y el modelo todavía no lo sabe.
+    cut: Vec<Cut>,
 }
 
 struct Conn {
@@ -59,7 +63,8 @@ struct Shared {
     compacting: Option<String>,
     /// Contestó que falta iniciar sesión.
     signed_out: bool,
-    /// Los agentes que abrió, por la acción que los abrió.
+    home: PathBuf,
+    /// Los agentes que trabajan, por la acción que los abrió o los retomó.
     helpers: HashMap<String, Helper>,
     /// Contestó, pero hay agentes trabajando: cuando terminan, sigue solo.
     waiting: bool,
@@ -71,8 +76,8 @@ struct Shared {
 const RESUMES: Duration = Duration::from_secs(20);
 
 impl Claude {
-    pub fn new(bin: PathBuf, events: Events, session: Session) -> Self {
-        Claude { bin, events, conn: None, session }
+    pub fn new(bin: PathBuf, home: PathBuf, events: Events, session: Session) -> Self {
+        Claude { bin, home, events, conn: None, session, cut: vec![] }
     }
 
     pub async fn send(&mut self, turn: Turn) -> Result<()> {
@@ -90,11 +95,27 @@ impl Claude {
         }
         let past = turn.past.as_ref().filter(|_| turn.fork.is_none() && self.session.lock().unwrap().is_none());
         if self.conn.is_none() {
+            // Lo que dejó andando el programa anterior ya no corre, y el modelo puede no saberlo.
+            let before = self.session.lock().unwrap().clone().and_then(|id| cut::transcript(&self.home, &id));
+            self.cut = before.map(|f| cut::unfinished(&f)).unwrap_or_default();
             self.conn = Some(self.connect(&turn)?);
         }
         let mut content = vec![json!({"type": "text", "text": crate::attach::with_files(&turn.text, &turn.attachments)})];
         if let Some(past) = past {
             content.insert(0, json!({"type": "text", "text": past}));
+        }
+        // Un comando va solo: el aviso espera al próximo mensaje.
+        if !self.cut.is_empty() && !turn.text.starts_with('/') {
+            let gone = std::mem::take(&mut self.cut);
+            content.push(json!({"type": "text", "text": cut::notice(&gone)}));
+            for c in &gone {
+                let mut h = Helper::new(&format!("{}-cut-{}", c.id, crate::peers::now()), &c.name, "Claude", String::new());
+                h.running = false;
+                let _ = self.events.send(h.show(&turn.chat, false));
+            }
+            let names: Vec<&str> = gone.iter().map(|c| c.name.as_str()).collect();
+            let title = format!("Aviso: se cortaron agentes sin terminar, y el modelo ya lo sabe: {}", names.join(", "));
+            let _ = self.events.send(Event::Tool { chat: turn.chat.clone(), id: format!("cut-{}", crate::peers::now()), title, detail: String::new(), done: true, ok: true, about: String::new(), output: String::new() });
         }
         for i in crate::attach::images(&turn.attachments)? {
             content.push(json!({"type": "image", "source": {"type": "base64", "media_type": i.media_type, "data": i.data}}));
@@ -181,6 +202,7 @@ impl Claude {
             cwd: turn.cwd.clone(),
             compacting: None,
             signed_out: false,
+            home: self.home.clone(),
             helpers: HashMap::new(),
             waiting: false,
             stopped: false,
@@ -280,6 +302,11 @@ pub fn clean_env(cmd: &mut Command) {
 }
 
 impl Shared {
+    /// El agente que dio este paso.
+    fn helper(&mut self, parent: &str) -> Option<&mut Helper> {
+        self.helpers.iter_mut().find(|(id, h)| *id == parent || h.opener.as_deref() == Some(parent)).map(|(_, h)| h)
+    }
+
     fn finish(&mut self, id: &str, ok: bool, answer: Option<String>, events: &Events) {
         let Some(mut h) = self.helpers.remove(id) else { return };
         h.running = false;
@@ -381,7 +408,7 @@ async fn read_loop(
                         let _ = events.send(Event::Usage { chat: chat.clone(), used: s.used, window: s.window });
                     }
                 }
-                if let (Some(h), Some(t)) = (s.helpers.get_mut(&parent), v["message"]["content"].as_array().and_then(|c| c.iter().rev().find_map(|c| c["text"].as_str()))) {
+                if let (Some(h), Some(t)) = (s.helper(&parent), v["message"]["content"].as_array().and_then(|c| c.iter().rev().find_map(|c| c["text"].as_str()))) {
                     h.answer = t.into();
                 }
                 for c in v["message"]["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "tool_use") {
@@ -396,7 +423,7 @@ async fn read_loop(
                         continue;
                     }
                     // Lo de un agente va en su línea. Sus cambios, además, se ven y se cuentan como los demás.
-                    if let Some(h) = s.helpers.get_mut(&parent) {
+                    if let Some(h) = s.helper(&parent) {
                         h.step(&title, &detail);
                         let _ = events.send(h.show(&chat, true));
                         if !matches!(c["name"].as_str(), Some("Write" | "Edit")) {
@@ -412,7 +439,8 @@ async fn read_loop(
                     let id = c["tool_use_id"].as_str().unwrap_or_default().to_string();
                     // En segundo plano solo avisa que arrancó: termina con su propio aviso.
                     let text = result(&c["content"]);
-                    if s.helpers.contains_key(&id) && !text.starts_with("Async agent launched") {
+                    // El mensaje que retoma a un agente también da un resultado: no es el del agente.
+                    if s.helpers.contains_key(&id) && !s.tools.contains_key(&id) && !text.starts_with("Async agent launched") {
                         s.finish(&id, c["is_error"] != true, Some(text), &events);
                         continue;
                     }
@@ -460,8 +488,18 @@ async fn read_loop(
                 let _ = events.send(Event::Tool { chat: s.chat.clone(), id, title: super::COMPACTED.into(), detail, done, ok, about: String::new(), output: String::new() });
             }
             "system" if v["subtype"] == "task_started" => {
-                if let Some(h) = v["tool_use_id"].as_str().and_then(|id| s.helpers.get_mut(id)) {
-                    h.turn = v["task_id"].as_str().map(Into::into);
+                let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+                let (id, task) = (text("tool_use_id"), text("task_id"));
+                if let Some(h) = s.helpers.get_mut(&id) {
+                    h.turn = Some(task);
+                } else if v["task_type"] == "local_agent" && !id.is_empty() && !s.helpers.values().any(|h| h.turn.as_ref() == Some(&task)) {
+                    // Retomó con un mensaje a uno que había terminado o que se cortó.
+                    let kind = v["subagent_type"].as_str().unwrap_or("Claude");
+                    let mut h = Helper::new(&id, &text("description"), kind, text("prompt"));
+                    h.opener = v["session_id"].as_str().and_then(|session| cut::opener(&s.home, session, &task));
+                    h.turn = Some(task);
+                    let _ = events.send(h.show(&chat, true));
+                    s.helpers.insert(id, h);
                 }
             }
             // La lista de lo que sigue en segundo plano: por si uno terminó sin avisar.
@@ -500,6 +538,8 @@ async fn read_loop(
                     let _ = events.send(Event::Limits { provider: ProviderId::Claude, limits });
                 }
             }
+            // Al retomar una conversación con agentes cortados, primero cierra ese aviso sin que el modelo conteste nada.
+            "result" if v["origin"]["kind"] == "task-notification" && v["num_turns"] == 0 => {}
             "result" => {
                 if s.stopped {
                     s.end_helpers(&tx, &events);

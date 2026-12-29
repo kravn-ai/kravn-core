@@ -473,5 +473,6 @@
  "No hay otras abiertas": "Других открытых нет",
  "trabajando": "работает",
  "libre": "свободен",
- "fuera de Kravn": "вне Kravn"
+ "fuera de Kravn": "вне Kravn",
+ "Aviso: se cortaron agentes sin terminar, y el modelo ya lo sabe: {}": "Уведомление: некоторые агенты прерваны до завершения, и модель уже знает об этом: {}"
 }

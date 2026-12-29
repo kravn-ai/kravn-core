@@ -473,5 +473,6 @@
  "No hay otras abiertas": "No others open",
  "trabajando": "working",
  "libre": "idle",
- "fuera de Kravn": "outside Kravn"
+ "fuera de Kravn": "outside Kravn",
+ "Aviso: se cortaron agentes sin terminar, y el modelo ya lo sabe: {}": "Notice: some agents were cut off before finishing, and the model already knows: {}"
 }
