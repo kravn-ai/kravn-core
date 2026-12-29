@@ -237,8 +237,9 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 .user time { display: block; margin-top: 2px; text-align: right; font-size: 0.82em; color: var(--muted); }
 .icon[aria-pressed='true'] { color: var(--accent); }
 .jump { position: relative; height: 0; z-index: 1; }
-.jump .icon { position: absolute; right: 40px; bottom: 8px; border: 1px solid var(--line); background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); }
-.jump .down { right: 12px; }
+/* Lejos del borde: ahí va la barra de desplazamiento, que en macOS se ensancha al tocarla. */
+.jump .icon { position: absolute; right: 54px; bottom: 8px; border: 1px solid var(--line); background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); }
+.jump .down { right: 24px; }
 .jump .down svg { transform: rotate(180deg); }
 .picked { position: fixed; z-index: 3; display: flex; border: 1px solid var(--line); border-radius: 7px; background: var(--vscode-editorWidget-background, #252526); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); }
 .picked button { padding: 4px 10px; }

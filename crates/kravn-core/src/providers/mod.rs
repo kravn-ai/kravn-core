@@ -38,6 +38,53 @@ pub struct Turn {
     pub context: crate::context::Context,
 }
 
+/// Un agente que abrió el modelo: una sola línea en el panel, con sus pasos adentro.
+pub(crate) struct Helper {
+    /// Empieza con `agent-`: sus avisos no cuentan como trabajo de la conversación.
+    id: String,
+    title: String,
+    task: String,
+    steps: Vec<String>,
+    pub answer: String,
+    pub running: bool,
+    /// La respuesta en curso, para poder frenarla.
+    pub turn: Option<String>,
+    /// Figuró entre lo que corre en segundo plano.
+    pub listed: bool,
+}
+
+impl Helper {
+    pub fn new(id: &str, name: &str, kind: &str, task: String) -> Self {
+        Helper { id: format!("agent-{id}"), title: format!("Agente {name} · {kind}"), task, steps: vec![], answer: String::new(), running: true, turn: None, listed: false }
+    }
+
+    /// Para saber quién pide un permiso.
+    pub fn name(&self) -> &str {
+        self.title.strip_prefix("Agente ").and_then(|t| t.rsplit_once(" · ")).map_or(&self.title, |t| t.0)
+    }
+
+    pub fn step(&mut self, title: &str, detail: &str) {
+        let line = detail.lines().next().unwrap_or_default();
+        self.steps.push(match title {
+            "Comando" | "Ejecutar comando" => format!("· $ {line}"),
+            t => format!("· {t}"),
+        });
+    }
+
+    /// Cómo va. `ok` recién importa al terminar.
+    pub fn show(&self, chat: &str, ok: bool) -> Event {
+        const SHOWN: usize = 40;
+        let old = self.steps.len().saturating_sub(SHOWN);
+        let mut parts = vec![self.task.trim().to_string()];
+        parts.push(format!("{}{}", if old > 0 { "· …\n" } else { "" }, self.steps[old..].join("\n")));
+        if !self.running {
+            parts.push(self.answer.trim().into());
+        }
+        parts.retain(|p| !p.is_empty());
+        Event::Tool { chat: chat.into(), id: self.id.clone(), title: self.title.clone(), detail: parts.join("\n\n"), done: !self.running, ok, about: String::new(), output: String::new() }
+    }
+}
+
 pub struct Changed {
     /// `false` si recién vale desde el próximo pedido.
     pub applied: bool,

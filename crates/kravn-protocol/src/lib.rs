@@ -130,6 +130,8 @@ pub enum Request {
         #[serde(default)]
         site: Option<String>,
     },
+    /// La pantalla tiene abierta una conversación guardada: las demás del proyecto la pueden ver y escribirle.
+    Ready { chat: String, provider: ProviderId, model: String, mode: Mode, effort: Option<String>, cwd: String, title: String },
     Decide { chat: String, permission: String, decision: Decision },
     Stop { chat: String },
     /// El usuario cambió los permisos: vale también para la respuesta en curso.

@@ -14,7 +14,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
-use kravn_protocol::ProviderId;
+use kravn_protocol::{Mode, ProviderId};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -77,6 +77,27 @@ pub struct Message {
     /// Un aviso de Kravn: se entrega si está trabajando, pero no la pone a trabajar.
     #[serde(default)]
     pub quiet: bool,
+    /// Los permisos con los que trabaja quien escribe.
+    #[serde(default)]
+    pub mode: Option<Mode>,
+}
+
+/// Pedirle algo a una sesión con más permisos no sirve para saltear los propios.
+pub fn strictest(own: Mode, asking: impl Iterator<Item = Mode>) -> Mode {
+    let rank = |m: &Mode| match m {
+        Mode::Plan => 0,
+        Mode::Ask => 1,
+        Mode::AcceptEdits => 2,
+        Mode::Auto => 3,
+        Mode::Bypass => 4,
+    };
+    asking.chain([own]).min_by_key(rank).unwrap_or(own)
+}
+
+/// Qué otras sesiones hay, para que el modelo cuente con ellas sin tener que preguntar.
+pub fn around(all: &[Card]) -> String {
+    let one = |c: &Card| format!("«{}» [{}], {}", c.name, c.short(), if c.busy { "trabajando" } else { "libre" });
+    format!("<aviso_de_kravn>\nOtras sesiones abiertas en este proyecto: {}. Con `{LIST}` ves qué hace cada una.\n</aviso_de_kravn>", all.iter().map(one).collect::<Vec<_>>().join("; "))
 }
 
 impl Message {

@@ -322,3 +322,69 @@ async fn a_command_brings_what_it_is_for_and_what_it_returned() {
     r.ask("repetir 1").await;
     assert_eq!(steps(r.until_done().await), [own("echo x", "", "0")]);
 }
+
+fn helpers(events: &[Event]) -> Vec<(String, String, bool, bool)> {
+    events.iter().filter_map(|e| if let Event::Tool { title, detail, done, ok, .. } = e { title.starts_with("Agente ").then(|| (title.clone(), detail.clone(), *done, *ok)) } else { None }).collect()
+}
+
+#[tokio::test]
+async fn agents_opened_by_codex_have_their_own_line_and_do_not_end_the_answer() {
+    let mut r = rig("codex");
+    r.ask("agentes").await;
+    let mut seen = vec![];
+    let id = loop {
+        match r.next().await {
+            Event::Permission { id, title, .. } => {
+                assert_eq!(title, "parte h2: Ejecutar comando");
+                break id;
+            }
+            Event::Done { .. } => panic!("terminó con el agente"),
+            e => seen.push(e),
+        }
+    };
+    assert_eq!(text(&seen), "", "lo que escribe un agente no es la respuesta");
+    let all = helpers(&seen);
+    assert!(all.contains(&("Agente parte h1 · gpt".into(), "· $ ls\n\nlisto h1".into(), true, true)), "{all:?}");
+    r.p.decide(&id, Decision::Allow).unwrap();
+    // El otro seguía cuando terminó la respuesta: nadie lo iba a leer.
+    let end = r.until_done().await;
+    assert!(matches!(&helpers(&end)[..], [(title, _, true, false)] if title == "Agente parte h2 · gpt"), "{end:?}");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(r.log().iter().any(|v| v["method"] == "turn/interrupt" && v["params"] == json!({"threadId": "h2", "turnId": "u-h2"})));
+}
+
+#[tokio::test]
+async fn claude_is_not_done_while_its_agents_work() {
+    let mut r = rig("claude");
+    r.ask("agentes").await;
+    let mut seen = vec![];
+    while !matches!(helpers(&seen).last(), Some((_, _, true, _))) {
+        seen.push(r.next().await);
+    }
+    assert!(helpers(&seen).contains(&("Agente Parte a1 · general-purpose".into(), "hacé a1\n\n· $ ls\n\nlisto a1".into(), true, true)), "{seen:?}");
+    assert!(!seen.iter().any(|e| matches!(e, Event::Tool { title, .. } if title == "Ejecutar comando")), "los pasos van en la línea del agente");
+    assert!(tokio::time::timeout(Duration::from_millis(300), r.rx.recv()).await.is_err(), "todavía trabaja el otro");
+    // Mientras tanto se le puede escribir.
+    assert!(r.p.steer("sigue").await);
+    let end = r.until_done().await;
+    assert_eq!((helpers(&end).len(), text(&end).as_str()), (1, "hola"));
+}
+
+#[tokio::test]
+async fn stopping_claude_ends_its_agents() {
+    let mut r = rig("claude");
+    r.ask("agentes").await;
+    let mut seen = vec![];
+    while !matches!(helpers(&seen).last(), Some((_, _, true, _))) {
+        seen.push(r.next().await);
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    r.p.stop().unwrap();
+    let end = r.until_done().await;
+    assert!(matches!(&helpers(&end)[..], [(_, _, true, false)]), "{end:?}");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(r.log().iter().any(|v| v["request"] == json!({"subtype": "stop_task", "task_id": "ta2"})));
+    assert!(r.rx.try_recv().is_err(), "siguió después de frenarlo");
+    r.ask("hola").await;
+    assert_eq!(text(&r.until_done().await), "hola");
+}

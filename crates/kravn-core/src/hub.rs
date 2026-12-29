@@ -99,6 +99,12 @@ impl Hub {
                 };
                 let _ = tx.send(r);
             }
+            // Si ya está en marcha, acá o en otra ventana, no hay nada que anotar.
+            Request::Ready { ref chat, .. } => {
+                if !self.chats.contains_key(chat) && self.elsewhere(chat).is_none() {
+                    let _ = self.open(chat.clone()).send(r);
+                }
+            }
             Request::SignIn { provider, console } => {
                 let (tx, codes) = unbounded_channel();
                 let work = tokio::spawn(crate::login::run(self.env.clone(), provider, console, self.events.clone(), codes));
@@ -591,6 +597,8 @@ async fn run_chat(factory: Factory, events: Events, imported: Arc<Mutex<Vec<Stri
     let mut with: Option<ProviderId> = None;
     // Lo cargado se muestra una vez por conversación.
     let mut shown = false;
+    // Las sesiones abiertas de las que ya se le avisó.
+    let mut told = HashSet::new();
     loop {
         let (mut woken, mut again) = (false, false);
         let r = tokio::select! {
@@ -632,7 +640,7 @@ async fn run_chat(factory: Factory, events: Events, imported: Arc<Mutex<Vec<Stri
                 }
                 if let (Inner::Clash(other, file), Some(Request::Send { chat, .. }), Some(me)) = (n, &last, peer.card()) {
                     let who = |c: &Card| format!("«{}» [{}]", c.name, c.short());
-                    let note = |c: &Card| Message { from: String::new(), short: String::new(), model: String::new(), quiet: true, text: format!("La sesión {} también cambió hace poco `{file}`. Volvé a leerlo antes de seguir, conservá lo que hizo y, si se pisan, coordinen con {}.", who(c), peers::SEND) };
+                    let note = |c: &Card| Message { from: String::new(), short: String::new(), model: String::new(), quiet: true, mode: None, text: format!("La sesión {} también cambió hace poco `{file}`. Volvé a leerlo antes de seguir, conservá lo que hizo y, si se pisan, coordinen con {}.", who(c), peers::SEND) };
                     let _ = events.send(Event::Tool { chat: chat.clone(), id: format!("clash-{file}-{}", other.short()), title: format!("Aviso: «{}» también cambió {file}", other.name), detail: "Kravn les avisó a las dos sesiones.".into(), done: true, ok: true, about: String::new(), output: String::new() });
                     let _ = peers::deliver(&other, &note(&me)).await;
                     let own = note(&other);
@@ -709,6 +717,7 @@ async fn run_chat(factory: Factory, events: Events, imported: Arc<Mutex<Vec<Stri
                     peer.wakes.fetch_add(1, SeqCst);
                     woken = true;
                     let _ = events.send(Event::Started { chat: chat.clone() });
+                    let mode = peers::strictest(mode, held.iter().filter_map(|m| m.mode));
                     Request::Send { chat, provider, model, mode, cwd, effort, ultracode, isolated, computer, site, text: String::new(), attachments: vec![], command: None }
                 }
             },
@@ -846,7 +855,7 @@ async fn run_chat(factory: Factory, events: Events, imported: Arc<Mutex<Vec<Stri
                             }
                             None => host.insert(Host::start(factory.clone(), chat.clone(), events.clone(), record.clone(), parent, peer.clone(), inbox.clone())?),
                         };
-                        context.delegate(&std::env::current_exe()?, &host.socket());
+                        context.delegate(&std::env::current_exe()?, &host.socket(), if aside { None } else { Some(reader) });
                         // Planificando no se toca nada.
                         if computer && !aside && mode != Mode::Plan {
                             context.use_computer(&std::env::current_exe()?, &factory.data, &host.socket());
@@ -863,7 +872,16 @@ async fn run_chat(factory: Factory, events: Events, imported: Arc<Mutex<Vec<Stri
                     if let Some(c) = &copy {
                         context.text.push_str(&format!("\n# Copia separada\n\nTrabajás en una copia del proyecto, `{}`, para no pisar a otras sesiones. Editá solo ahí, nunca en `{}`: el usuario lleva tus cambios al proyecto cuando quiera. No hagas commit salvo que te lo pida.\n", c.dir.display(), top.display()));
                     }
-                    let text = if woken { text } else { crate::attach::on_site(text, site.as_deref()) };
+                    let mut text = if woken { text } else { crate::attach::on_site(text, site.as_deref()) };
+                    // Al final, y no con un comando: el programa lo reconoce por cómo empieza. Un modelo local chico contesta al aviso.
+                    if reader != Reader::Chat && !local && !woken && !aside && command.is_none() && !text.starts_with('/') {
+                        let all = peers::others(&factory.data, &top, &chat);
+                        let now: HashSet<String> = all.iter().map(|c| c.chat.clone()).collect();
+                        if !all.is_empty() && now != told {
+                            text.push_str(&format!("\n\n{}", peers::around(&all)));
+                        }
+                        told = now;
+                    }
                     p.send(Turn { chat: chat.clone(), model, mode, cwd: place, text, effort, ultracode, attachments, command, context, past, fork, tools: None, guard: host.as_ref().map(|h| h.guard()) }).await
                 }
                 .await;
@@ -871,6 +889,32 @@ async fn run_chat(factory: Factory, events: Events, imported: Arc<Mutex<Vec<Stri
                     let _ = events.send(Event::Error { chat: Some(chat.clone()), message: format!("{e:#}") });
                     let _ = events.send(Event::Done { chat });
                 }
+            }
+            Request::Ready { chat, provider, model, mode, effort, cwd, title } => {
+                let dir = PathBuf::from(&cwd);
+                let Some((file, saved)) = history::path(&factory.data, &dir, &chat).ok().and_then(|f| history::read(&f).map(|s| (f, s))).filter(|_| last.is_none()) else { continue };
+                let root = root_of(&factory.env, &dir);
+                apart = Copy::of(&factory.env, &factory.data, &root, &chat).is_some_and(|c| c.exists());
+                let same = saved.model.as_ref().is_some_and(|(p, _)| *p == provider);
+                let id = saved.session.clone().filter(|id| same && (provider != ProviderId::Claude || claude_has(&factory.env.home, id)));
+                *session.lock().unwrap() = id.clone();
+                *log.lock().unwrap() = Log::new(file, id.clone());
+                last = Some(Request::Send { chat: chat.clone(), provider, model: model.clone(), mode, cwd, effort, ultracode: false, isolated: false, computer: false, site: None, text: String::new(), attachments: vec![], command: None });
+                // Un chat sin herramientas o sin proyecto no tiene con quién repartirse nada.
+                let tools = match provider {
+                    ProviderId::Ollama => tokio::time::timeout(std::time::Duration::from_secs(3), detect::ollama_has_tools(&factory.env.ollama_url, &model)).await.is_ok_and(|r| r.unwrap_or(false)),
+                    _ => true,
+                };
+                if !tools || crate::guard::sealed(&dir) {
+                    continue;
+                }
+                let parent = Parent { provider, model: model.clone(), mode, cwd: dir.clone(), project: dir, agents: vec![] };
+                // El programa del modelo no se abre hasta que alguien le escriba.
+                let Ok(h) = Host::start(factory.clone(), chat.clone(), events.clone(), record.clone(), parent, peer.clone(), inbox.clone()) else { continue };
+                let asked = saved.entries.iter().rev().find_map(|e| if let Entry::User { text, .. } = e { Some(peers::task(text)) } else { None });
+                let name = saved.name().filter(|_| title.trim().is_empty()).unwrap_or(title);
+                peer.open(&factory.data, Card { chat, name: peers::title(&name), provider, model, root, socket: h.socket(), started: peers::now(), busy: false, task: asked.unwrap_or_default(), session: id, files: Default::default() });
+                host = Some(h);
             }
             Request::OpenChat { chat, .. } => {
                 if let Some(Request::Send { provider, model, .. }) = &last {
@@ -915,7 +959,7 @@ async fn run_chat(factory: Factory, events: Events, imported: Arc<Mutex<Vec<Stri
                             *isolated = false;
                         }
                         let what = if discard { "descartó los cambios de la copia separada" } else { "llevó al proyecto los cambios de la copia separada" };
-                        held.push(Message { from: String::new(), short: String::new(), model: String::new(), quiet: true, text: format!("El usuario {what}, que ya no existe. Desde ahora trabajás en `{cwd}`.") });
+                        held.push(Message { from: String::new(), short: String::new(), model: String::new(), quiet: true, mode: None, text: format!("El usuario {what}, que ya no existe. Desde ahora trabajás en `{cwd}`.") });
                         let _ = history::path(&factory.data, cwd.as_ref(), &chat).map(|p| history::forget_session(&p));
                         let _ = events.send(Event::Isolated { chat, on: false });
                     }
@@ -927,7 +971,7 @@ async fn run_chat(factory: Factory, events: Events, imported: Arc<Mutex<Vec<Stri
             }
             Request::Restore { paths, undo, .. } => {
                 let what = if undo { "deshizo" } else { "volvió a aplicar" };
-                held.push(Message { from: String::new(), short: String::new(), model: String::new(), quiet: true, text: format!("El usuario {what} desde Kravn tus cambios en: {}. Volvé a leer esos archivos antes de editarlos.", paths.join(", ")) });
+                held.push(Message { from: String::new(), short: String::new(), model: String::new(), quiet: true, mode: None, text: format!("El usuario {what} desde Kravn tus cambios en: {}. Volvé a leer esos archivos antes de editarlos.", paths.join(", ")) });
             }
             Request::Stop { .. } => {
                 // El usuario la frenó: las otras sesiones no la vuelven a poner en marcha.

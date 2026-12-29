@@ -180,7 +180,7 @@ async fn sessions_of_a_project_see_and_write_to_each_other() {
     std::fs::create_dir_all(&repo).unwrap();
     let done = async |rx: &mut UnboundedReceiver<Event>| while !matches!(next(rx).await, Event::Done { .. }) {};
     let log = || std::fs::read_to_string(dir.path().join("log")).unwrap();
-    let message = |text: &str, quiet| Message { from: "Otra".into(), short: "abc123".into(), model: "Codex m".into(), text: text.into(), quiet };
+    let message = |text: &str, quiet| Message { from: "Otra".into(), short: "abc123".into(), model: "Codex m".into(), text: text.into(), quiet, mode: None };
     hub.handle(send(&repo, "Cambiar las rutas"));
     done(&mut rx).await;
     let me = peers::others(dir.path(), &repo, "z").pop().unwrap();
@@ -285,4 +285,65 @@ async fn a_conversation_goes_on_with_a_model_of_another_provider() {
     assert!(!log.contains("thread/resume") && log.contains("Usuario: cuarto"), "{log}");
     hub.handle(Request::ListChats { cwd: repo.display().to_string() });
     assert!(matches!(next(&mut rx).await, Event::Chats { chats } if chats.len() == 1 && chats[0].provider == ProviderId::Codex));
+}
+
+#[tokio::test]
+async fn a_reopened_conversation_can_be_woken_by_another_session() {
+    use kravn_core::peers::{self, Message};
+    let (dir, mut hub, mut rx) = setup();
+    let repo = dir.path().join("proyecto");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(dir.path().join(".claude/projects/x")).unwrap();
+    std::fs::write(dir.path().join(".claude/projects/x/s1.jsonl"), "").unwrap();
+    let done = async |rx: &mut UnboundedReceiver<Event>| while !matches!(next(rx).await, Event::Done { .. }) {};
+    hub.handle(send(&repo, "Cambiar las rutas"));
+    done(&mut rx).await;
+    drop(hub);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(peers::others(dir.path(), &repo, "z").is_empty());
+    std::fs::remove_file(dir.path().join("log")).unwrap();
+
+    // Se vuelve a abrir el editor: solo mostrarla alcanza para que las demás la vean, sin abrir el programa.
+    let (tx, mut rx) = unbounded_channel();
+    let mut hub = Hub::new(Env { home: dir.path().into(), path: vec![dir.path().into()], ollama_url: "http://127.0.0.1:1".into() }, "/no/existe".into(), dir.path().into(), tx);
+    let ready = Request::Ready { chat: "c".into(), provider: ProviderId::Claude, model: "opus".into(), mode: Mode::Bypass, effort: None, cwd: repo.display().to_string(), title: String::new() };
+    hub.handle(ready.clone());
+    hub.handle(ready);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let me = peers::others(dir.path(), &repo, "z").pop().expect("no figura");
+    assert_eq!((me.name.as_str(), me.task.as_str(), me.busy), ("Cambiar las rutas", "Cambiar las rutas", false));
+    assert!(!dir.path().join("log").exists(), "abrió el programa sin que nadie lo pida");
+    // Se la puede volver a mostrar entera.
+    hub.handle(Request::OpenChat { cwd: repo.display().to_string(), chat: "c".into() });
+    assert!(matches!(next(&mut rx).await, Event::History { entries, running: false, .. } if entries.len() >= 2));
+
+    // Quien pide tiene menos permisos: valen esos.
+    let message = Message { from: "Otra".into(), short: "abc123".into(), model: "Codex m".into(), text: "hacé tu parte".into(), quiet: false, mode: Some(Mode::Ask) };
+    assert!(peers::deliver(&me, &message).await.unwrap().contains("Estaba libre"));
+    assert!(matches!(next(&mut rx).await, Event::Message { .. }));
+    assert!(matches!(next(&mut rx).await, Event::Started { .. }));
+    done(&mut rx).await;
+    let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+    assert!(log.contains("--resume") && log.contains("tu parte") && log.contains("\"default\"") && !log.contains("bypassPermissions"), "{log}");
+}
+
+#[tokio::test]
+async fn a_request_says_which_other_sessions_are_open() {
+    let (dir, mut hub, mut rx) = setup();
+    let repo = dir.path().join("proyecto");
+    std::fs::create_dir_all(&repo).unwrap();
+    let done = async |rx: &mut UnboundedReceiver<Event>| while !matches!(next(rx).await, Event::Done { .. }) {};
+    let count = || std::fs::read_to_string(dir.path().join("log")).unwrap().matches("Otras sesiones abiertas").count();
+    hub.handle(send(&repo, "Rutas"));
+    done(&mut rx).await;
+    assert_eq!(count(), 0);
+    let mut other = send(&repo, "Menú");
+    if let Request::Send { chat, .. } = &mut other { *chat = "d".into(); }
+    hub.handle(other.clone());
+    done(&mut rx).await;
+    assert_eq!(count(), 1);
+    // Ya lo sabe.
+    hub.handle(other);
+    done(&mut rx).await;
+    assert_eq!(count(), 1);
 }

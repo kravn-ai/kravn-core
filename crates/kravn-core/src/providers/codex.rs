@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot};
 
-use super::{Changed, Events, Session, Turn};
+use super::{Changed, Events, Helper, Session, Turn};
 use crate::guard;
 use crate::process::JsonProcess;
 
@@ -61,11 +61,15 @@ struct Shared {
     /// Última acción y cuántas veces seguidas se pidió.
     repeated: (String, u32),
     provider: ProviderId,
+    /// La conversación con el usuario. Lo que llega de otra es de un agente que abrió el modelo.
+    main: Option<String>,
+    helpers: HashMap<String, Helper>,
 }
 
 /// Huellas de los hooks de Kravn que ya informó Codex.
 static HASHES: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
 
+const TEAM: &str = "Podés abrir agentes por tu cuenta, sin que el usuario lo pida, como dice «Repartir el trabajo» en tus instrucciones: solo para partes que llevan varios minutos cada una. Antes de terminar tu respuesta, esperá a todos los que abriste.";
 const LIMITS: &str = "kravn-limits";
 
 /// Veces seguidas que se admite la misma acción. Un modelo chico puede repetirla sin fin.
@@ -81,6 +85,26 @@ struct Pending {
 }
 
 impl Shared {
+    /// `false` si es de un agente que abrió el modelo.
+    fn own(&self, p: &Value) -> bool {
+        self.main.as_deref().zip(p["threadId"].as_str()).is_none_or(|(main, t)| main == t)
+    }
+
+    /// Anota un cambio de archivos, para mostrarlo si hay que pedir permiso.
+    fn announce(&mut self, item: &Value) {
+        if item["type"] != "fileChange" {
+            return;
+        }
+        let id = item["id"].as_str().unwrap_or_default().to_string();
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        let all = item["changes"].as_array().into_iter().flatten();
+        let mut paths = all.clone().flat_map(|c| [&c["path"], &c["kind"]["move_path"]]).filter_map(Value::as_str);
+        if paths.any(|p| !inside(&self.cwd, p.as_ref())) {
+            self.outside.insert(id.clone());
+        }
+        self.changes.insert(id, all.map(|c| (text(&c["path"]), c["kind"]["type"].as_str().or(c["kind"].as_str()).unwrap_or_default().into(), text(&c["diff"]))).collect());
+    }
+
     /// Codex no cambia los permisos de una respuesta que ya empezó: si el usuario los aflojó, aprueba Kravn.
     fn allows(&self, method: &str, edit: bool) -> bool {
         self.mode != self.policy && method != "question" && match self.mode {
@@ -249,6 +273,8 @@ impl Codex {
             outside: HashSet::new(),
             changes: HashMap::new(),
             repeated: Default::default(),
+            main: None,
+            helpers: HashMap::new(),
             provider: if self.launch.model_provider.is_some() { ProviderId::Ollama } else { ProviderId::Codex },
         }));
         tokio::spawn(read_loop(rx, proc.sender(), shared.clone(), self.events.clone()));
@@ -273,7 +299,11 @@ impl Codex {
         }
         // Donde la terminal está prohibida ni se ofrece: un modelo chico insiste con ella en vez de usar lo que sí tiene.
         if turn.guard.as_ref().is_some_and(|g| guard::sealed(&g.project)) {
-            params["config"]["features"] = json!({"shell_tool": false});
+            params["config"]["features"]["shell_tool"] = json!(false);
+        }
+        // De fábrica, Codex abre agentes solo si el usuario se lo pide.
+        if self.launch.model_provider.is_none() && turn.context.team {
+            params["config"]["features"]["multi_agent_v2"]["multi_agent_mode_hint_text"] = json!(TEAM);
         }
         let saved = self.thread.lock().unwrap().clone();
         let mut resumed = None;
@@ -299,7 +329,9 @@ impl Codex {
         };
         // Un modelo local que retoma ya tiene el contexto en su primer mensaje.
         self.briefed |= !new;
-        *self.thread.lock().unwrap() = Some(r["thread"]["id"].as_str().context("el motor no abrió la conversación")?.into());
+        let id = r["thread"]["id"].as_str().context("el motor no abrió la conversación")?.to_string();
+        conn.shared.lock().unwrap().main = Some(id.clone());
+        *self.thread.lock().unwrap() = Some(id);
         if self.launch.model_provider.is_none() {
             let _ = conn.proc.send(json!({"id": LIMITS, "method": "account/rateLimits/read"}));
         }
@@ -420,7 +452,10 @@ async fn read_loop(mut rx: mpsc::UnboundedReceiver<Value>, tx: mpsc::UnboundedSe
                 let _ = events.send(Event::Question { chat: s.chat.clone(), id: id.to_string(), questions: super::claude::questions(&input.take()) });
             }
             (Some(m), Some(id)) => match ask(&s, m, &v["params"]) {
-                Some((title, detail)) => {
+                Some((mut title, detail)) => {
+                    if let Some(h) = v["params"]["threadId"].as_str().and_then(|t| s.helpers.get(t)) {
+                        title = format!("{}: {title}", h.name());
+                    }
                     let key = id.to_string();
                     let p = &v["params"];
                     let edit = m == "item/fileChange/requestApproval" && p["grantRoot"].is_null() && p["itemId"].as_str().is_some_and(|i| s.changes.contains_key(i) && !s.outside.contains(i));
@@ -438,12 +473,23 @@ async fn read_loop(mut rx: mpsc::UnboundedReceiver<Value>, tx: mpsc::UnboundedSe
                 }
             },
             (Some(m), None) => {
-                if m == "item/started" && stuck(&mut s, &v["params"]["item"]) {
+                if m == "item/started" && stuck(&mut s, &v["params"]) {
                     let message = format!("Lo detuve: el modelo repitió la misma acción {MAX_REPEATS} veces seguidas. Probá con un modelo más capaz o con un pedido más concreto.");
                     let _ = events.send(Event::Error { chat: Some(s.chat.clone()), message });
                     let _ = tx.send(json!({"id": "kravn-stuck", "method": "turn/interrupt", "params": {"threadId": v["params"]["threadId"], "turnId": v["params"]["turnId"]}}));
                 }
-                notify(&mut s, m, &v["params"], &events)
+                // Nadie va a leer lo que haga un agente después de la respuesta.
+                if m == "turn/completed" && s.own(&v["params"]) {
+                    let chat = s.chat.clone();
+                    for (thread, h) in s.helpers.iter_mut().filter(|(_, h)| h.running) {
+                        h.running = false;
+                        let _ = events.send(h.show(&chat, false));
+                        if let Some(turn) = h.turn.take() {
+                            let _ = tx.send(json!({"id": format!("kravn-end-{thread}"), "method": "turn/interrupt", "params": {"threadId": thread, "turnId": turn}}));
+                        }
+                    }
+                }
+                notify(&mut s, m, &v["params"], &events);
             }
             _ => {}
         }
@@ -471,9 +517,9 @@ fn ask(s: &Shared, method: &str, p: &Value) -> Option<(String, String)> {
     }
 }
 
-fn stuck(s: &mut Shared, item: &Value) -> bool {
-    let Some((title, detail)) = tool(item) else { return false };
-    let action = format!("{title}\n{detail}");
+fn stuck(s: &mut Shared, p: &Value) -> bool {
+    let Some((title, detail)) = tool(&p["item"]) else { return false };
+    let action = format!("{}{title}\n{detail}", p["threadId"]);
     if s.repeated.0 != action {
         s.repeated = (action, 0);
     }
@@ -483,6 +529,14 @@ fn stuck(s: &mut Shared, item: &Value) -> bool {
 
 fn notify(s: &mut Shared, method: &str, p: &Value, events: &Events) {
     let chat = s.chat.clone();
+    if let ("item/started" | "item/completed", Some((thread, h))) = (method, opened(&p["item"], method == "item/completed")) {
+        let _ = events.send(h.show(&chat, true));
+        s.helpers.insert(thread, h);
+        return;
+    }
+    if !s.own(p) {
+        return helped(s, method, p, events);
+    }
     let delta = || p["delta"].as_str().unwrap_or_default().to_string();
     let event = match method {
         "item/agentMessage/delta" => Event::Text { chat, delta: delta() },
@@ -493,15 +547,7 @@ fn notify(s: &mut Shared, method: &str, p: &Value, events: &Events) {
             let item = &p["item"];
             let Some((title, detail)) = tool(item) else { return };
             let id = item["id"].as_str().unwrap_or_default().to_string();
-            if item["type"] == "fileChange" {
-                let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
-                let all = item["changes"].as_array().into_iter().flatten();
-                let mut paths = all.clone().flat_map(|c| [&c["path"], &c["kind"]["move_path"]]).filter_map(Value::as_str);
-                if paths.any(|p| !inside(&s.cwd, p.as_ref())) {
-                    s.outside.insert(id.clone());
-                }
-                s.changes.insert(id.clone(), all.map(|c| (text(&c["path"]), c["kind"]["type"].as_str().or(c["kind"].as_str()).unwrap_or_default().into(), text(&c["diff"]))).collect());
-            }
+            s.announce(item);
             let ok = !matches!(item["status"].as_str(), Some("failed" | "declined"));
             let output = item["aggregatedOutput"].as_str().or(item["error"]["message"].as_str()).map(super::clip).unwrap_or_default();
             Event::Tool { chat, id, title, detail, done: method == "item/completed", ok, about: String::new(), output }
@@ -539,6 +585,60 @@ fn notify(s: &mut Shared, method: &str, p: &Value, events: &Events) {
         _ => return,
     };
     let _ = events.send(event);
+}
+
+/// El agente que acaba de abrir el modelo, con la conversación en la que trabaja.
+fn opened(item: &Value, done: bool) -> Option<(String, Helper)> {
+    let text = |k: &str| item[k].as_str().unwrap_or_default();
+    match item["type"].as_str()? {
+        "subAgentActivity" if item["kind"] == "started" && !done => {
+            let name = text("agentPath").rsplit('/').next().unwrap_or_default().replace('_', " ");
+            Some((text("agentThreadId").into(), Helper::new(text("agentThreadId"), &name, item["model"].as_str().unwrap_or("Codex"), String::new())))
+        }
+        // Así lo avisan los modelos de antes.
+        "collabAgentToolCall" if item["tool"] == "spawnAgent" && done => {
+            let thread = item["receiverThreadIds"][0].as_str()?;
+            let name = crate::peers::title(text("prompt"));
+            Some((thread.into(), Helper::new(thread, &name, item["model"].as_str().unwrap_or("Codex"), text("prompt").into())))
+        }
+        _ => None,
+    }
+}
+
+/// Lo que hace un agente va en su línea: ni se mezcla con la respuesta ni la termina.
+fn helped(s: &mut Shared, method: &str, p: &Value, events: &Events) {
+    let (chat, item) = (s.chat.clone(), &p["item"]);
+    let step = if method == "item/started" { tool(item) } else { None };
+    if method == "item/started" {
+        s.announce(item);
+    }
+    let Some(h) = p["threadId"].as_str().and_then(|t| s.helpers.get_mut(t)) else { return };
+    let mut ok = true;
+    match method {
+        // También cuando le dan otra tarea.
+        "turn/started" => (h.turn, h.running) = (p["turn"]["id"].as_str().map(Into::into), true),
+        "item/completed" if item["type"] == "agentMessage" => return h.answer = item["text"].as_str().unwrap_or_default().into(),
+        // Sus cambios se ven y se cuentan como los demás.
+        "item/completed" if item["type"] == "fileChange" => {
+            let Some((title, detail)) = tool(item) else { return };
+            let ok = !matches!(item["status"].as_str(), Some("failed" | "declined"));
+            let _ = events.send(Event::Tool { chat, id: item["id"].as_str().unwrap_or_default().into(), title, detail, done: true, ok, about: String::new(), output: String::new() });
+            return;
+        }
+        "item/started" => match step {
+            Some((title, detail)) => h.step(&title, &detail),
+            None => return,
+        },
+        "turn/completed" => {
+            if let Some(m) = p["turn"]["error"]["message"].as_str() {
+                h.answer = m.into();
+            }
+            ok = matches!(p["turn"]["status"].as_str(), None | Some("completed"));
+            (h.running, h.turn) = (false, None);
+        }
+        _ => return,
+    }
+    let _ = events.send(h.show(&chat, ok));
 }
 
 fn signed_out(error: &Value) -> bool {

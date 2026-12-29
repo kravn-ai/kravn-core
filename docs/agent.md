@@ -26,6 +26,9 @@ project keeps its own `PATH` and Python.
 
 - **A conversation has one owner.** The first screen that opens it lends its worker. The
   others get the same events, and their messages go to that worker.
+- **What is on a screen can be found.** After showing a saved conversation, the screen sends
+  `ready`, and the other sessions of the project see it. If the agent is replaced, it is
+  sent again.
 - **Whoever arrives late sees everything.** The owner answers `open_chat` with the whole
   conversation, the steps in progress and the pending permissions.
 - **A permission waits.** With no screen open nobody refuses it: it is there when you come

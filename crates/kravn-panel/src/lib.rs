@@ -445,10 +445,13 @@ fn App() -> impl IntoView {
                 Event::History { chat: id, provider, model: name, entries, title, running, isolated } => {
                     let mut new = ChatState::restore(entries.clone());
                     (new.busy, new.isolated) = (*running, *isolated);
+                    // Desde ahora las otras sesiones del proyecto la ven, aunque todavía no se haya escrito nada.
+                    let join = (!*running && !entries.is_empty()).then(|| Request::Ready { chat: id.clone(), provider: *provider, model: name.clone(), mode: mode.get_untracked(), effort: effort.get_untracked(), cwd: String::new(), title: title.clone() });
+                    let join = move || if let Some(r) = &join { request(r) };
                     if *id == chat_id() {
                         // Avance de una que sigue en segundo plano.
                         state.set(new);
-                        return;
+                        return join();
                     }
                     // Recién ahora: si la otra no se podía abrir, esta sigue como estaba.
                     request(&Request::Close { chat: chat_id() });
@@ -461,6 +464,7 @@ fn App() -> impl IntoView {
                     save("chat", id);
                     state.set(new);
                     set_title(title);
+                    join();
                     let key = format!("{provider:?}|{name}");
                     let found = providers.with_untracked(|p| {
                         let own = p.iter().find(|p| p.provider == *provider)?;

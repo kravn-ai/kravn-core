@@ -14,6 +14,8 @@ pub struct Context {
     pub text: String,
     pub mcp: Vec<mcp::Server>,
     pub agents: agents::Split,
+    /// Codex abre agentes por su cuenta solo si se lo dicen con un ajuste suyo.
+    pub team: bool,
     /// Título y detalle de lo que quedó cargado, para mostrarlo.
     pub summary: Option<(String, String)>,
 }
@@ -57,7 +59,7 @@ pub fn build(home: &Path, cwd: &Path, provider: ProviderId, model: &str, reader:
         Reader::Claude => agents::for_claude(agents),
         _ => agents::Split { own: agents, ..Default::default() },
     };
-    Context { memory: memory.map(|m| m.dir), text, mcp, agents, summary }
+    Context { memory: memory.map(|m| m.dir), text, mcp, agents, summary, team: false }
 }
 
 impl Context {
@@ -75,7 +77,8 @@ impl Context {
     }
 
     /// Le da al modelo la herramienta para llamar a los agentes que corre Kravn.
-    pub fn delegate(&mut self, program: &Path, socket: &Path) {
+    /// `team`: quién lee, si le toca repartir el trabajo. Una pregunta aparte se contesta sola.
+    pub fn delegate(&mut self, program: &Path, socket: &Path, team: Option<Reader>) {
         mcp::ask_here(&mut self.mcp, socket);
         self.mcp.push(mcp::agents(program, socket));
         self.text.push_str(&format!(
@@ -86,6 +89,10 @@ impl Context {
             host::SERVER, crate::peers::LIST, crate::peers::SEND
         ));
         self.text.push_str("\nEse servidor también tiene, según el modelo, `TodoWrite` para que el usuario vea el avance de un pedido de tres pasos o más, y `AskUserQuestion` para que elija entre opciones cuando necesites que decida.\n");
+        if let Some(reader) = team {
+            self.text.push_str(&share(reader));
+            self.team = reader == Reader::Codex;
+        }
         if self.agents.own.is_empty() {
             return;
         }
@@ -99,6 +106,28 @@ impl Context {
             self.text.push_str(&format!("- {} ({}): {}\n", a.name, a.model_text, cut(&a.description, SKILL_CHARS)));
         }
     }
+}
+
+/// Cuándo trabajar de a varios. Sin esto, casi todos los modelos hacen todo solos y en orden.
+fn share(reader: Reader) -> String {
+    let (list, send) = (crate::peers::LIST, crate::peers::SEND);
+    let open = match reader {
+        Reader::Claude => "abrí un agente para cada una con tu herramienta `Agent`, todas en la misma respuesta y en segundo plano",
+        Reader::Codex => "abrí un agente para cada una con `spawn_agent`, una atrás de la otra y sin esperar entre medio",
+        // Un modelo local ya ocupa la máquina: otro a la vez lo haría más lento.
+        Reader::Engine | Reader::Chat => "",
+    };
+    let mut out = String::from("\n# Repartir el trabajo\n\nEl usuario quiere que un pedido grande avance por varios lados a la vez, sin tener que pedirlo. Antes de empezar, fijate qué partes no dependen una de otra.\n");
+    if !open.is_empty() {
+        out.push_str(&format!("- Si hay dos o más partes que llevan varios minutos cada una (investigar, cambiar archivos distintos, revisar, probar, documentar), {open}. Mientras tanto hacé vos la parte principal. Hasta cuatro a la vez, salvo que el usuario pida más. Antes de dar por terminado el pedido, esperá a todos.\n"));
+    }
+    out.push_str(&format!(
+        "- Si otra sesión libre ya trabajó en ese tema, pasale a ella su parte con `{send}`: qué hacer, qué archivos le tocan, cuáles no y qué te tiene que contestar. `{list}` dice qué hizo cada una. Si no, no la uses: puede ser de otro tema.\n\
+         - Nunca dos en el mismo archivo. Juntá los resultados, revisalos y contale al usuario quién hizo qué.\n\
+         - Lo que tarda y no necesitás ya (compilar, correr pruebas) va en segundo plano, mientras avanzás con otra cosa.\n\
+         - Lo que se hace en pocos pasos, o depende del paso anterior, hacelo vos: abrir un agente tarda más que eso y gasta del plan del usuario.\n"
+    ));
+    out
 }
 
 fn rules_text(rules: &[Rule], nested: &[PathBuf], reader: Reader) -> String {

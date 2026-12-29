@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use kravn_protocol::{Choice, Decision, Event, Limit, Mode, Proposed, ProviderId, Question};
@@ -10,7 +11,7 @@ use serde_json::{json, Value};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
-use super::{Changed, Events, Session, Turn};
+use super::{Changed, Events, Helper, Session, Turn};
 use crate::host;
 use crate::process::JsonProcess;
 
@@ -58,7 +59,16 @@ struct Shared {
     compacting: Option<String>,
     /// Contestó que falta iniciar sesión.
     signed_out: bool,
+    /// Los agentes que abrió, por la acción que los abrió.
+    helpers: HashMap<String, Helper>,
+    /// Contestó, pero hay agentes trabajando: cuando terminan, sigue solo.
+    waiting: bool,
+    /// Lo frenó el usuario.
+    stopped: bool,
 }
+
+/// Cuánto se espera a que siga cuando terminó el último agente.
+const RESUMES: Duration = Duration::from_secs(20);
 
 impl Claude {
     pub fn new(bin: PathBuf, events: Events, session: Session) -> Self {
@@ -90,7 +100,10 @@ impl Claude {
             content.push(json!({"type": "image", "source": {"type": "base64", "media_type": i.media_type, "data": i.data}}));
         }
         let conn = self.conn.as_ref().context("sin conexión")?;
-        conn.shared.lock().unwrap().busy = true;
+        {
+            let mut s = conn.shared.lock().unwrap();
+            (s.busy, s.waiting, s.stopped) = (true, false, false);
+        }
         conn.proc.send(json!({"type": "user", "message": {"role": "user", "content": content}}))
     }
 
@@ -168,6 +181,9 @@ impl Claude {
             cwd: turn.cwd.clone(),
             compacting: None,
             signed_out: false,
+            helpers: HashMap::new(),
+            waiting: false,
+            stopped: false,
         }));
         tokio::spawn(read_loop(rx, proc.sender(), shared.clone(), self.session.clone(), self.events.clone(), mcp));
         Ok(Conn { proc, shared, config: config(turn) })
@@ -237,6 +253,15 @@ impl Claude {
     pub fn stop(&mut self) -> Result<()> {
         match &self.conn {
             Some(c) if c.shared.lock().unwrap().busy => {
+                let mut s = c.shared.lock().unwrap();
+                s.stopped = true;
+                s.end_helpers(&c.proc.sender(), &self.events);
+                // Ya había contestado: no hay nada más que interrumpir.
+                if std::mem::take(&mut s.waiting) {
+                    s.busy = false;
+                    let _ = self.events.send(Event::Done { chat: s.chat.clone() });
+                    return Ok(());
+                }
                 c.proc.send(json!({"type": "control_request", "request_id": "kravn-stop", "request": {"subtype": "interrupt"}}))
             }
             _ => Ok(()),
@@ -255,6 +280,24 @@ pub fn clean_env(cmd: &mut Command) {
 }
 
 impl Shared {
+    fn finish(&mut self, id: &str, ok: bool, answer: Option<String>, events: &Events) {
+        let Some(mut h) = self.helpers.remove(id) else { return };
+        h.running = false;
+        if let Some(a) = answer.filter(|a| !a.trim().is_empty()) {
+            h.answer = a;
+        }
+        let _ = events.send(h.show(&self.chat, ok));
+    }
+
+    fn end_helpers(&mut self, tx: &mpsc::UnboundedSender<Value>, events: &Events) {
+        for id in self.helpers.keys().cloned().collect::<Vec<_>>() {
+            if let Some(task) = self.helpers[&id].turn.clone() {
+                let _ = tx.send(json!({"type": "control_request", "request_id": format!("kravn-end-{task}"), "request": {"subtype": "stop_task", "task_id": task}}));
+            }
+            self.finish(&id, false, None, events);
+        }
+    }
+
     /// Las reglas del usuario que piden confirmar siguen valiendo.
     fn allows(&self, tool: &str, input: &Value) -> bool {
         self.free && tool != "AskUserQuestion" && !crate::guard::restricted(&self.project, &self.cwd, tool, input)
@@ -283,7 +326,23 @@ async fn read_loop(
     events: Events,
     mut mcp: Option<tempfile::NamedTempFile>,
 ) {
-    while let Some(v) = rx.recv().await {
+    loop {
+        let settled = { let s = shared.lock().unwrap(); s.waiting && s.helpers.is_empty() };
+        let v = tokio::select! {
+            v = rx.recv() => match v {
+                Some(v) => v,
+                None => break,
+            },
+            // Terminaron todos y no tuvo nada que agregar.
+            _ = tokio::time::sleep(RESUMES), if settled => {
+                let mut s = shared.lock().unwrap();
+                if std::mem::take(&mut s.waiting) {
+                    s.busy = false;
+                    let _ = events.send(Event::Done { chat: s.chat.clone() });
+                }
+                continue;
+            }
+        };
         // El programa ya leyó su configuración. Puede tener claves: se borra enseguida.
         drop(mcp.take());
         if let Some(id) = v["session_id"].as_str() {
@@ -293,7 +352,14 @@ async fn read_loop(
         let chat = s.chat.clone();
         // Lo que hacen los subagentes no se mezcla con la respuesta principal.
         let main = v["parent_tool_use_id"].is_null();
+        let parent = v["parent_tool_use_id"].as_str().unwrap_or_default().to_string();
         match v["type"].as_str().unwrap_or_default() {
+            // El usuario lo frenó y arranca igual, para comentar que se cortaron sus agentes: se queda quieto.
+            "stream_event" | "assistant" | "result" if s.stopped && !s.busy => {
+                if v["event"]["type"] == "message_start" {
+                    let _ = tx.send(json!({"type": "control_request", "request_id": "kravn-stop", "request": {"subtype": "interrupt"}}));
+                }
+            }
             "stream_event" if main => {
                 if v["event"]["type"] == "content_block_stop" {
                     let _ = events.send(Event::Text { chat, delta: "\n\n".into() });
@@ -315,10 +381,28 @@ async fn read_loop(
                         let _ = events.send(Event::Usage { chat: chat.clone(), used: s.used, window: s.window });
                     }
                 }
+                if let (Some(h), Some(t)) = (s.helpers.get_mut(&parent), v["message"]["content"].as_array().and_then(|c| c.iter().rev().find_map(|c| c["text"].as_str()))) {
+                    h.answer = t.into();
+                }
                 for c in v["message"]["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "tool_use") {
                     let id = c["id"].as_str().unwrap_or_default().to_string();
                     let (title, detail) = describe(c["name"].as_str().unwrap_or_default(), &c["input"]);
                     let about = c["input"]["description"].as_str().filter(|_| c["name"] == "Bash").unwrap_or_default().to_string();
+                    if matches!(c["name"].as_str(), Some("Agent" | "Task")) {
+                        let text = |k: &str| c["input"][k].as_str().unwrap_or_default();
+                        let h = Helper::new(&id, text("description"), c["input"]["subagent_type"].as_str().unwrap_or("Claude"), text("prompt").into());
+                        let _ = events.send(h.show(&chat, true));
+                        s.helpers.insert(id, h);
+                        continue;
+                    }
+                    // Lo de un agente va en su línea. Sus cambios, además, se ven y se cuentan como los demás.
+                    if let Some(h) = s.helpers.get_mut(&parent) {
+                        h.step(&title, &detail);
+                        let _ = events.send(h.show(&chat, true));
+                        if !matches!(c["name"].as_str(), Some("Write" | "Edit")) {
+                            continue;
+                        }
+                    }
                     s.tools.insert(id.clone(), (title.clone(), detail.clone(), about.clone()));
                     let _ = events.send(Event::Tool { chat: chat.clone(), id, title, detail, done: false, ok: true, about, output: String::new() });
                 }
@@ -326,6 +410,12 @@ async fn read_loop(
             "user" => {
                 for c in v["message"]["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "tool_result") {
                     let id = c["tool_use_id"].as_str().unwrap_or_default().to_string();
+                    // En segundo plano solo avisa que arrancó: termina con su propio aviso.
+                    let text = result(&c["content"]);
+                    if s.helpers.contains_key(&id) && !text.starts_with("Async agent launched") {
+                        s.finish(&id, c["is_error"] != true, Some(text), &events);
+                        continue;
+                    }
                     let Some((title, detail, about)) = s.tools.remove(&id) else { continue };
                     let ok = c["is_error"] != true;
                     // Lo que leyó de un archivo ya está en el archivo.
@@ -369,6 +459,28 @@ async fn read_loop(
                 let detail = v["compact_error"].as_str().filter(|_| !ok).unwrap_or(super::COMPACTED_DETAIL).to_string();
                 let _ = events.send(Event::Tool { chat: s.chat.clone(), id, title: super::COMPACTED.into(), detail, done, ok, about: String::new(), output: String::new() });
             }
+            "system" if v["subtype"] == "task_started" => {
+                if let Some(h) = v["tool_use_id"].as_str().and_then(|id| s.helpers.get_mut(id)) {
+                    h.turn = v["task_id"].as_str().map(Into::into);
+                }
+            }
+            // La lista de lo que sigue en segundo plano: por si uno terminó sin avisar.
+            "system" if v["subtype"] == "background_tasks_changed" => {
+                let live: Vec<&str> = v["tasks"].as_array().into_iter().flatten().filter_map(|t| t["task_id"].as_str()).collect();
+                let mut gone = vec![];
+                for (id, h) in &mut s.helpers {
+                    let here = h.turn.as_deref().is_some_and(|t| live.contains(&t));
+                    if h.listed && !here {
+                        gone.push(id.clone());
+                    }
+                    h.listed |= here;
+                }
+                gone.iter().for_each(|id| s.finish(id, true, None, &events));
+            }
+            "system" if v["subtype"] == "task_notification" => {
+                let id = v["tool_use_id"].as_str().unwrap_or_default().to_string();
+                s.finish(&id, v["status"] == "completed", None, &events);
+            }
             "prompt_suggestion" => {
                 if let Some(text) = v["suggestion"].as_str().filter(|t| !t.trim().is_empty()) {
                     let _ = events.send(Event::Suggestion { chat, text: text.trim().into() });
@@ -389,7 +501,11 @@ async fn read_loop(
                 }
             }
             "result" => {
-                s.busy = false;
+                if s.stopped {
+                    s.end_helpers(&tx, &events);
+                }
+                s.waiting = !s.helpers.is_empty() && s.busy && !s.signed_out;
+                s.busy = s.waiting;
                 // Puede incluir un modelo auxiliar: el principal es el que más leyó.
                 let read = |m: &&Value| ["inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"].iter().filter_map(|k| m[k].as_u64()).sum::<u64>();
                 if let Some(w) = v["modelUsage"].as_object().and_then(|m| m.values().max_by_key(read)).and_then(|m| m["contextWindow"].as_u64()) {
@@ -405,7 +521,9 @@ async fn read_loop(
                     let message = v["result"].as_str().unwrap_or("Claude Code terminó con un error").to_string();
                     let _ = events.send(Event::Error { chat: Some(chat.clone()), message });
                 }
-                let _ = events.send(Event::Done { chat });
+                if !s.waiting {
+                    let _ = events.send(Event::Done { chat });
+                }
             }
             _ => {}
         }

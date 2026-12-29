@@ -384,6 +384,13 @@ impl Agent {
                 (l.worker, l.busy, l.mode) = (worker, true, v["mode"].clone());
                 self.give(Some(worker), line);
             }
+            // Tiene la conversación a la vista: si otra sesión la pone a trabajar, se entera.
+            "ready" => {
+                self.show(&chat, me);
+                let Some(worker) = self.owner(&chat, me) else { return };
+                self.live.entry(chat).or_insert_with(|| Live { worker, cwd: text(&v, "cwd"), title: text(&v, "title"), busy: false, mode: v["mode"].clone(), pending: vec![], since: Instant::now() });
+                self.give(Some(worker), line);
+            }
             "decide" | "answer" => {
                 let id = v["permission"].as_str().or(v["question"].as_str()).unwrap_or_default().to_string();
                 if let Some(l) = self.live.get_mut(&chat) {
@@ -630,16 +637,39 @@ fn launch(data: &Path, hello: &Hello) -> Result<()> {
 struct Open {
     /// Carpeta y si está trabajando.
     chats: HashMap<String, (String, bool)>,
+    /// Con qué se anota cada una para que las otras sesiones la vean.
+    ready: HashMap<String, Value>,
 }
 
 impl Open {
+    /// Lo primero que se le dice a un agente recién prendido.
+    fn again(&self) -> Vec<String> {
+        let busy = self.chats.iter().filter(|(_, c)| c.1).map(|(chat, (cwd, _))| json!({"type": "open_chat", "cwd": cwd, "chat": chat}));
+        // La que trabaja se anota cuando termina, al llegar su historial.
+        let idle = self.ready.iter().filter(|(chat, _)| self.chats.get(*chat).is_none_or(|c| !c.1)).map(|(_, r)| r.clone());
+        busy.chain(idle).map(|v| v.to_string()).collect()
+    }
+
     fn said(&mut self, line: &str) {
         let Ok(v) = serde_json::from_str::<Value>(line) else { return };
         let chat = text(&v, "chat");
         match v["type"].as_str().unwrap_or_default() {
-            "send" => drop(self.chats.insert(chat, (text(&v, "cwd"), true))),
+            "ready" => drop(self.ready.insert(chat, v)),
+            "mode" => if let Some(r) = self.ready.get_mut(&chat) {
+                r["mode"] = v["mode"].clone();
+            },
+            "send" => {
+                if !chat.starts_with(ASIDE) {
+                    let mut r = json!({"type": "ready", "chat": chat, "title": ""});
+                    for key in ["provider", "model", "mode", "effort", "cwd"] {
+                        r[key] = v[key].clone();
+                    }
+                    self.ready.insert(chat.clone(), r);
+                }
+                self.chats.insert(chat, (text(&v, "cwd"), true));
+            }
             "open_chat" => drop(self.chats.entry(chat).or_insert((text(&v, "cwd"), false))),
-            "close" => drop(self.chats.remove(&chat)),
+            "close" | "delete_chat" => drop((self.chats.remove(&chat), self.ready.remove(&chat))),
             _ => {}
         }
     }
@@ -666,9 +696,7 @@ pub async fn relay(data: &Path, mut hello: Hello, from: &mut UnboundedReceiver<S
         hello.chats = open.chats.keys().cloned().collect();
         let Ok(mut link) = connect(data, &hello).await else { return Err(waiting.into()) };
         // Lo que estaba en curso se vuelve a mostrar desde el historial, antes de seguir con lo demás.
-        for (chat, (cwd, _)) in open.chats.iter().filter(|(_, c)| c.1) {
-            waiting.push_front(json!({"type": "open_chat", "cwd": cwd, "chat": chat}).to_string());
-        }
+        open.again().into_iter().for_each(|line| waiting.push_front(line));
         for line in &waiting {
             open.said(line);
             let _ = link.tx.send(line.clone());

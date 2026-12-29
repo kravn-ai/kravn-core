@@ -287,7 +287,7 @@ impl Host {
             }
             let me = self.peer.card().context("Esta conversación no está abierta")?;
             let to = peers::find(&peers::others(&self.factory.data, &me.root, &me.chat), to)?;
-            let message = Message { short: me.short(), model: me.model_name(), from: me.name, text: text.trim().into(), quiet: false };
+            let message = Message { short: me.short(), model: me.model_name(), from: me.name, text: text.trim().into(), quiet: false, mode: Some(self.parent.lock().unwrap().mode) };
             let fate = peers::deliver(&to, &message).await?;
             Ok((to.name, fate))
         }
@@ -408,6 +408,8 @@ impl Host {
                         }
                         match e {
                             Event::Text { delta, .. } => answer.push_str(&delta),
+                            // Un agente suyo avisa cada paso: alcanza con decir una vez que lo abrió.
+                            Event::Tool { title, done: false, .. } if title.starts_with("Agente ") && view.steps.contains(&format!("· {title}")) => {}
                             Event::Tool { title, done: false, .. } => {
                                 // Lo que dice entre pasos no es el resultado.
                                 answer.clear();
