@@ -178,8 +178,10 @@ fn info(path: &Path, days: u64) -> Option<ChatInfo> {
 impl Saved {
     /// El que eligió el usuario o, si no, lo primero que pidió.
     pub fn name(&self) -> Option<String> {
-        let first = || self.entries.iter().find_map(|e| if let Entry::User { text, .. } = e { Some(text) } else { None });
-        let text = self.title.as_ref().filter(|t| !t.trim().is_empty()).or_else(first)?;
+        let said = || self.entries.iter().filter_map(|e| if let Entry::User { text, attachments, .. } = e { Some((text, attachments)) } else { None });
+        // Si empezó con un adjunto solo, el nombre lo da lo primero que escriba.
+        let first = || said().map(|s| s.0.clone()).find(|t| !t.trim().is_empty()).or_else(|| said().next().map(|(t, a)| crate::attach::named(t, a)));
+        let text = self.title.clone().filter(|t| !t.trim().is_empty()).or_else(first)?;
         Some(text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(TITLE_CHARS).collect())
     }
 }
@@ -260,6 +262,7 @@ pub fn transcript(entries: &[Entry], max: usize) -> Option<String> {
     let mut size = 0;
     for e in entries.iter().rev() {
         let part = match e {
+            Entry::User { text, attachments, .. } if text.trim().is_empty() => format!("Usuario: (mandó {})", crate::attach::named(text, attachments)),
             Entry::User { text, .. } => format!("Usuario: {}", text.trim()),
             Entry::Event { event: Event::Text { delta, .. } } if !delta.trim().is_empty() => format!("Asistente: {}", delta.trim()),
             Entry::Event { event: Event::Message { from, text, .. } } => format!("Mensaje de otra sesión ({from}): {}", text.trim()),
@@ -380,6 +383,14 @@ mod tests {
             // El que solo estaba abierto en el editor no lo adjuntó el usuario.
             assert_eq!(said, [vec![image.clone(), file(false)], vec![]]);
         }
+        let alone = dir.path().join("c.jsonl");
+        let mut log = Log::new(alone.clone(), None);
+        log.user(ProviderId::Claude, "opus", "", &[image.clone()]);
+        let saved = read(&alone).unwrap();
+        assert_eq!(saved.name().as_deref(), Some("captura.png"));
+        assert!(transcript(&saved.entries, 1000).unwrap().contains("Usuario: (mandó captura.png)"));
+        log.user(ProviderId::Claude, "opus", "arreglalo", &[]);
+        assert_eq!(read(&alone).unwrap().name().as_deref(), Some("arreglalo"));
         // Las conversaciones viejas no los tienen.
         assert!(matches!(serde_json::from_str(r#"{"kind":"user","text":"x"}"#).unwrap(), Entry::User { attachments, .. } if attachments.is_empty()));
     }

@@ -59,6 +59,17 @@ impl Attachment {
     pub fn chosen(&self) -> bool {
         !matches!(self, Attachment::File { open: true, .. })
     }
+
+    /// Cómo se nombra: el archivo sin su carpeta, con las líneas si son solo algunas.
+    pub fn label(&self) -> String {
+        match self {
+            Attachment::File { path, from, to, .. } => {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                if let (Some(f), Some(t)) = (from, to) { format!("{name}:{f}-{t}") } else { name.into() }
+            }
+            Attachment::Image { name, .. } => name.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

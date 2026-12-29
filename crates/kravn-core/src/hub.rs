@@ -674,7 +674,7 @@ async fn run_chat(factory: Factory, events: Events, imported: Arc<Mutex<Vec<Stri
                 let sealed = |a: &[Attachment]| !a.is_empty() && *provider != ProviderId::Claude && crate::guard::sealed(cwd.as_ref());
                 let plain = same && command.is_none() && !attachments.iter().any(|a| matches!(a, Attachment::Image { .. })) && !sealed(attachments);
                 let read = match &mut current {
-                    Some((_, p)) if plain => p.steer(&crate::attach::on_site(crate::attach::with_files(text, attachments), site.as_deref())).await,
+                    Some((_, p)) if plain => p.steer(&crate::attach::on_site(crate::attach::with_files(&crate::attach::spoken(text, attachments), attachments), site.as_deref())).await,
                     _ => false,
                 };
                 if read {
@@ -741,11 +741,12 @@ async fn run_chat(factory: Factory, events: Events, imported: Arc<Mutex<Vec<Stri
                         *log.lock().unwrap() = Log::new(file.clone(), id);
                     }
                     let news = held.drain(..).map(|m| (m.for_model(), format!("Mensaje de «{}»: {}", m.from, m.text))).collect::<Vec<_>>();
-                    let asked = if woken { news.iter().map(|n| n.1.as_str()).collect::<Vec<_>>().join("\n") } else { text.clone() };
+                    let asked = if woken { news.iter().map(|n| n.1.as_str()).collect::<Vec<_>>().join("\n") } else { crate::attach::named(&text, &attachments) };
                     let news = news.into_iter().map(|n| n.0).collect::<Vec<_>>().join("\n\n");
                     if !woken && !again {
                         log.lock().unwrap().user(provider, &model, &text, &attachments);
                     }
+                    let text = crate::attach::spoken(&text, &attachments);
                     let aside = chat.starts_with(ASIDE);
                     if let Some(root) = root.as_ref().filter(|_| !aside && !is_compact(&text)) {
                         *record.lock().unwrap() = Some(Record::new(root.clone(), format!("{provider:?} {model}"), asked.clone()));

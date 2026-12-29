@@ -106,14 +106,6 @@ fn file_name(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).into()
 }
 
-fn attachment_label(a: &Attachment) -> String {
-    match a {
-        Attachment::File { path, from: Some(f), to: Some(t), .. } => format!("{}:{f}-{t}", file_name(path)),
-        Attachment::File { path, .. } => file_name(path),
-        Attachment::Image { name, .. } => name.clone(),
-    }
-}
-
 /// El mismo archivo, como si el usuario lo hubiera elegido a mano.
 fn chosen(a: &Attachment) -> Attachment {
     match a.clone() {
@@ -802,6 +794,8 @@ fn App() -> impl IntoView {
     let unfit = RwSignal::new(None::<(String, String)>);
     // Lo que el usuario decidió mandar igual.
     let anyway = StoredValue::new(String::new());
+    // Alcanza con un adjunto: puede traer escrito lo que se pide.
+    let ready = move || draft.with(|d| !d.trim().is_empty()) || attached.with(|a| !a.is_empty());
     let send = move || {
         let text = draft.get_untracked().trim().to_string();
         if text == format!("/{NEW_CHAT}") {
@@ -827,7 +821,7 @@ fn App() -> impl IntoView {
             return find_outside();
         }
         let Some(m) = model.get_untracked() else { return };
-        if text.is_empty() {
+        if text.is_empty() && attached.with_untracked(Vec::is_empty) {
             return;
         }
         let command = commands.with_untracked(|c| compose::invoked(c, &text));
@@ -841,8 +835,9 @@ fn App() -> impl IntoView {
         if let Some(e) = editor.get_untracked().filter(|e| !compacting && use_editor.get_untracked() && !attachments.contains(&chosen(e))) {
             attachments.push(e);
         }
-        if state.with_untracked(|s| s.items.is_empty()) {
-            set_title(&text);
+        // Hasta que escriba algo, la conversación se llama como lo que adjuntó.
+        if state.with_untracked(|s| !s.items.iter().any(|i| matches!(&i.body, Body::User(t, _) if !t.is_empty()))) {
+            set_title(&if text.is_empty() { attachments.iter().filter(|a| a.chosen()).map(Attachment::label).collect::<Vec<_>>().join(", ") } else { text.clone() });
         }
         save("chat", &chat_id());
         suggestion.set(None);
@@ -977,7 +972,7 @@ fn App() -> impl IntoView {
                     Body::User(t, files) => view! { <div class="user" class:command=compose::command(&t).is_some()>{
                         (!files.is_empty()).then(|| view! { <div class="chips">{files.iter().map(|a| match picture(a) {
                             Some(p) => view! { <span class="thumb">{p}</span> }.into_any(),
-                            None => view! { <span class="chip">{attachment_label(a)}</span> }.into_any(),
+                            None => view! { <span class="chip">{a.label()}</span> }.into_any(),
                         }).collect_view()}</div> })
                     }{
                         match compose::command(&t) {
@@ -1521,7 +1516,7 @@ fn App() -> impl IntoView {
                 <Show when=move || attached.with(|a| !a.is_empty())>
                     <div class="chips">
                         {move || attached.get().into_iter().enumerate().map(|(i, a)| {
-                            let label = attachment_label(&a);
+                            let label = a.label();
                             let remove = move |_| attached.update(|v| { v.remove(i); });
                             let Some(image) = picture(&a) else {
                                 return view! { <button class="chip" title=say("Quitar") on:click=remove>{label}" ×"</button> }.into_any();
@@ -1561,7 +1556,7 @@ fn App() -> impl IntoView {
                     {move || editor.get().map(|a| view! {
                         <button class="pill context" class:off=move || !use_editor.get() aria-pressed=move || use_editor.get().to_string()
                             title=say("Incluir el archivo abierto y la selección") on:click=move |_| use_editor.update(|u| *u = !*u)>
-                            <span inner_html=icon::FILE></span><span class="text">{attachment_label(&a)}</span>
+                            <span inner_html=icon::FILE></span><span class="text">{a.label()}</span>
                         </button>
                     })}
                     <span class="grow"></span>
@@ -1575,8 +1570,8 @@ fn App() -> impl IntoView {
                         <button class="send" title=say("Detener (Esc)") aria-label=say("Detener") on:click=move |_| request(&Request::Stop { chat: chat_id() }) inner_html=icon::STOP></button>
                     </Show>
                     // Mientras trabaja se le puede escribir igual: lo lee sin empezar de nuevo.
-                    <Show when=move || !state.with(|s| s.busy) || draft.with(|d| !d.trim().is_empty())>
-                        <button class="send" title=say("Enviar") aria-label=say("Enviar") disabled=move || draft.with(|d| d.trim().is_empty()) || model.with(Option::is_none)
+                    <Show when=move || !state.with(|s| s.busy) || ready()>
+                        <button class="send" title=say("Enviar") aria-label=say("Enviar") disabled=move || !ready() || model.with(Option::is_none)
                             on:click=move |_| send() inner_html=icon::UP></button>
                     </Show>
                 </div>

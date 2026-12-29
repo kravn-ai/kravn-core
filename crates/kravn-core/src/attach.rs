@@ -62,6 +62,24 @@ pub fn image_paths(all: &[Attachment]) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
+/// Lo que recibe el modelo. Sin nada escrito, el pedido es el adjunto: hay modelos que rechazan un texto vacío, y otros
+/// que contestan a cualquier cosa.
+pub fn spoken(text: &str, all: &[Attachment]) -> String {
+    if text.trim().is_empty() && all.iter().any(Attachment::chosen) {
+        "El usuario mandó el adjunto sin escribir nada: lo que pide o quiere mostrar está ahí. Miralo y seguí con eso, teniendo en cuenta lo que \
+         ya hablaron. Si trae un texto, tomalo como su mensaje. Contestá en el idioma de la conversación o, si recién empieza, en el del adjunto."
+            .into()
+    } else {
+        text.into()
+    }
+}
+
+/// Cómo se nombra un pedido, en títulos y listas.
+pub fn named(text: &str, all: &[Attachment]) -> String {
+    let files: Vec<String> = all.iter().filter(|a| a.chosen()).map(Attachment::label).collect();
+    if text.trim().is_empty() { files.join(", ") } else { text.into() }
+}
+
 /// Agrega al pedido los archivos señalados. El modelo los lee con sus herramientas.
 /// El que solo está abierto se nombra aparte: si no, un modelo chico cree que hay que trabajar sobre él.
 pub fn with_files(text: &str, all: &[Attachment]) -> String {
@@ -174,6 +192,18 @@ mod tests {
 
     fn file(path: &str, lines: Option<(u32, u32)>) -> Attachment {
         Attachment::File { path: path.into(), from: lines.map(|l| l.0), to: lines.map(|l| l.1), open: false }
+    }
+
+    #[test]
+    fn an_attachment_alone_is_the_request() {
+        let image = Attachment::Image { name: "captura.png".into(), media_type: "image/png".into(), data: "AAAA".into() };
+        assert!(spoken("  ", &[image.clone()]).contains("sin escribir nada"));
+        assert_eq!(spoken("hola", &[image.clone()]), "hola");
+        // El archivo abierto en el editor lo agrega Kravn: no es un pedido.
+        let open = Attachment::File { path: "/x/b.rs".into(), from: None, to: None, open: true };
+        assert_eq!(spoken("", &[open.clone()]), "");
+        assert_eq!(named("", &[image.clone(), file("/x/a.rs", Some((2, 5))), open]), "captura.png, a.rs:2-5");
+        assert_eq!(named("hola", &[image]), "hola");
     }
 
     #[test]
