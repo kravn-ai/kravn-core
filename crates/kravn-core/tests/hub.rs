@@ -346,4 +346,12 @@ async fn a_request_says_which_other_sessions_are_open() {
     hub.handle(other);
     done(&mut rx).await;
     assert_eq!(count(), 1);
+
+    // La lista del panel: las demás, sin la que pregunta.
+    hub.handle(Request::ListSessions { cwd: repo.display().to_string(), chat: "d".into() });
+    let sessions = loop {
+        if let Event::Sessions { sessions } = next(&mut rx).await { break sessions; }
+    };
+    let ours: Vec<_> = sessions.iter().filter_map(|s| Some((s.chat.as_deref()?, s.name.as_str(), s.busy))).collect();
+    assert_eq!(ours, [("c", "Rutas", false)]);
 }

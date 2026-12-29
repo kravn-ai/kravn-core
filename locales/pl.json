@@ -465,5 +465,13 @@
  "Ejecutar en la terminal": "Uruchom w terminalu",
  "Usar la computadora": "Używaj komputera",
  "Abre tus programas, aprieta botones y escribe. Pide permiso para cada uno. La app Kravn tiene que estar abierta": "Otwiera programy, naciska przyciski i pisze. Pyta o zgodę na każdy z nich. Aplikacja Kravn musi być otwarta",
- "Puede usar la computadora. Tocá para quitarlo": "Może używać komputera. Kliknij, aby wyłączyć"
+ "Puede usar la computadora. Tocá para quitarlo": "Może używać komputera. Kliknij, aby wyłączyć",
+ "Agentes y otras sesiones": "Agenci i inne sesje",
+ "Agentes trabajando: {}": "Pracujący agenci: {}",
+ "Cuando el modelo abra agentes, se ven acá.": "Gdy model uruchomi agentów, pojawią się tutaj.",
+ "Otras sesiones del proyecto": "Inne sesje w projekcie",
+ "No hay otras abiertas": "Brak innych otwartych",
+ "trabajando": "pracuje",
+ "libre": "wolna",
+ "fuera de Kravn": "poza Kravn"
 }

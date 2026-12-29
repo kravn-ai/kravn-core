@@ -465,5 +465,13 @@
  "Ejecutar en la terminal": "Jalankan di terminal",
  "Usar la computadora": "Gunakan komputer",
  "Abre tus programas, aprieta botones y escribe. Pide permiso para cada uno. La app Kravn tiene que estar abierta": "Membuka program Anda, menekan tombol, dan mengetik. Meminta izin untuk masing-masing. Aplikasi Kravn harus terbuka",
- "Puede usar la computadora. Tocá para quitarlo": "Dapat menggunakan komputer. Klik untuk mematikan"
+ "Puede usar la computadora. Tocá para quitarlo": "Dapat menggunakan komputer. Klik untuk mematikan",
+ "Agentes y otras sesiones": "Agen dan sesi lain",
+ "Agentes trabajando: {}": "Agen yang bekerja: {}",
+ "Cuando el modelo abra agentes, se ven acá.": "Saat model membuka agen, agen muncul di sini.",
+ "Otras sesiones del proyecto": "Sesi lain di proyek",
+ "No hay otras abiertas": "Tidak ada yang lain terbuka",
+ "trabajando": "bekerja",
+ "libre": "menganggur",
+ "fuera de Kravn": "di luar Kravn"
 }

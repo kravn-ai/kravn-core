@@ -465,5 +465,13 @@
  "Ejecutar en la terminal": "ターミナルで実行",
  "Usar la computadora": "コンピューターを使う",
  "Abre tus programas, aprieta botones y escribe. Pide permiso para cada uno. La app Kravn tiene que estar abierta": "プログラムを開き、ボタンを押し、文字を入力します。プログラムごとに許可を求めます。Kravn アプリを開いておく必要があります",
- "Puede usar la computadora. Tocá para quitarlo": "コンピューターを使えます。クリックするとオフになります"
+ "Puede usar la computadora. Tocá para quitarlo": "コンピューターを使えます。クリックするとオフになります",
+ "Agentes y otras sesiones": "エージェントと他のセッション",
+ "Agentes trabajando: {}": "作業中のエージェント: {}",
+ "Cuando el modelo abra agentes, se ven acá.": "モデルがエージェントを開くと、ここに表示されます。",
+ "Otras sesiones del proyecto": "プロジェクトの他のセッション",
+ "No hay otras abiertas": "他に開いているものはありません",
+ "trabajando": "作業中",
+ "libre": "待機中",
+ "fuera de Kravn": "Kravn の外"
 }

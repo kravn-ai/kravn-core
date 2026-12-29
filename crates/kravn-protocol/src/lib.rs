@@ -165,6 +165,8 @@ pub enum Request {
     Import { cwd: String, provider: ProviderId, id: String, new: String },
     /// Busca en lo que se dijo en las conversaciones guardadas.
     SearchChats { cwd: String, query: String },
+    /// Las otras sesiones abiertas en el proyecto. `chat`: la que pregunta.
+    ListSessions { cwd: String, chat: String },
     /// Termina con la copia separada: lleva sus cambios al proyecto o los descarta.
     Merge { cwd: String, chat: String, discard: bool },
     /// Se cerró el editor: terminar lo que esté en curso y salir.
@@ -193,6 +195,18 @@ pub struct ChatInfo {
     pub group: String,
     #[serde(default)]
     pub archived: bool,
+}
+
+/// Una sesión abierta en el proyecto.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Open {
+    /// `None`: es de Claude Code, fuera de Kravn.
+    pub chat: Option<String>,
+    pub name: String,
+    pub model: String,
+    pub busy: bool,
+    /// Su último pedido.
+    pub task: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -317,6 +331,7 @@ pub enum Event {
     Skills { commands: Vec<Command> },
     Files { query: String, paths: Vec<String> },
     Chats { chats: Vec<ChatInfo> },
+    Sessions { sessions: Vec<Open> },
     Found { query: String, hits: Vec<Hit> },
     Outside { sessions: Vec<Outside> },
     /// El modelo no contestó porque falta iniciar sesión.

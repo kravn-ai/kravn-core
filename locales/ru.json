@@ -465,5 +465,13 @@
  "Ejecutar en la terminal": "Выполнить в терминале",
  "Usar la computadora": "Использовать компьютер",
  "Abre tus programas, aprieta botones y escribe. Pide permiso para cada uno. La app Kravn tiene que estar abierta": "Открывает ваши программы, нажимает кнопки и вводит текст. Спрашивает разрешение для каждой. Приложение Kravn должно быть открыто",
- "Puede usar la computadora. Tocá para quitarlo": "Может использовать компьютер. Нажмите, чтобы отключить"
+ "Puede usar la computadora. Tocá para quitarlo": "Может использовать компьютер. Нажмите, чтобы отключить",
+ "Agentes y otras sesiones": "Агенты и другие сеансы",
+ "Agentes trabajando: {}": "Агентов в работе: {}",
+ "Cuando el modelo abra agentes, se ven acá.": "Когда модель запустит агентов, они появятся здесь.",
+ "Otras sesiones del proyecto": "Другие сеансы проекта",
+ "No hay otras abiertas": "Других открытых нет",
+ "trabajando": "работает",
+ "libre": "свободен",
+ "fuera de Kravn": "вне Kravn"
 }

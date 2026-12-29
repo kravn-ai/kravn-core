@@ -44,6 +44,10 @@ takes several minutes. It decides; you do not have to ask for it.
 | Local models with tools | No: two at once on the same computer are slower | Yes |
 
 - Each agent has one line in the chat, with its steps inside, while it works.
+- The button next to the model shows how many agents are working. Its list has each agent
+  of the current request, with its last step and whether it finished, and the other open
+  sessions of the project. Choose one to go to it. Claude Code sessions outside Kravn are
+  listed too, but cannot be opened from here.
 - The request is not marked as completed until Claude's agents finish. Those GPT did not
   wait for are stopped, because nobody would read their result.
 - Codex opens agents only when asked, unless `multi_agent_mode_hint_text` says otherwise.

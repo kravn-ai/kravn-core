@@ -8,7 +8,7 @@ use kravn_say::{self as say, say};
 use std::cell::RefCell;
 
 use compose::Trigger;
-use kravn_protocol::{ASIDE, Account, Action, Attachment, ChatInfo, Command, Decision, Event, Hit, Limit, Mode, ModelInfo, Outcome, Outside, ProviderId, ProviderStatus, Request, SignInStep, TaskStatus};
+use kravn_protocol::{ASIDE, Account, Action, Attachment, ChatInfo, Command, Decision, Event, Hit, Limit, Mode, ModelInfo, Open, Outcome, Outside, ProviderId, ProviderStatus, Request, SignInStep, TaskStatus};
 use leptos::prelude::*;
 use state::{Asked, Body, ChatState, Item, Kind};
 use wasm_bindgen::prelude::*;
@@ -127,6 +127,7 @@ struct Hint {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Menu {
+    Agents,
     Add,
     Model,
     Mode,
@@ -149,6 +150,7 @@ mod icon {
         };
     }
     pub const PLUS: &str = svg!("M8 3v10M3 8h10");
+    pub const AGENTS: &str = svg!("M8 5.500V3M5.500 8.500h.01M10.500 8.500h.01M3 5.500h10v6.500H3zM1.500 8v2M14.500 8v2");
     pub const UP: &str = svg!("M8 13V3M4 7l4-4 4 4");
     pub const STOP: &str = svg!("M5 5h6v6H5z");
     pub const HAND: &str = svg!("M5 8.5V4a1 1 0 0 1 2 0v3.5V3a1 1 0 0 1 2 0v4.5V4a1 1 0 0 1 2 0v5.5c0 2.5-1.5 4-3.7 4-1.8 0-2.7-.8-3.6-2.4L2.6 9a.9.9 0 0 1 1.5-1L5 9");
@@ -332,6 +334,8 @@ fn App() -> impl IntoView {
     let selected = RwSignal::new(0usize);
     let dismissed = RwSignal::new(false);
     let menu = RwSignal::new(None::<Menu>);
+    // Las otras sesiones abiertas en el proyecto.
+    let sessions = RwSignal::new(None::<Vec<Open>>);
     let toggle = move |m: Menu| menu.update(|c| *c = if *c == Some(m) { None } else { Some(m) });
     let log = NodeRef::<leptos::html::Div>::new();
     let input = NodeRef::<leptos::html::Textarea>::new();
@@ -438,6 +442,7 @@ fn App() -> impl IntoView {
                     }
                     return;
                 }
+                Event::Sessions { sessions: all } => return sessions.set(Some(all.clone())),
                 Event::Chats { chats } => {
                     saved_chats.update(|s| if s.is_some() { *s = Some(chats.clone()) });
                     return;
@@ -717,6 +722,29 @@ fn App() -> impl IntoView {
         } else {
             request(&Request::Send { chat: id, provider: m.provider, model: m.id, mode: Mode::Plan, effort: effort.get_untracked(), ultracode: false, cwd: String::new(), text, attachments: vec![], command: None, isolated: false, computer: false, site: None });
         }
+    };
+    // Con la lista a la vista, se mantiene al día.
+    let ask_sessions = move || request(&Request::ListSessions { cwd: String::new(), chat: chat_id() });
+    Effect::new(move |_| {
+        if menu.get() != Some(Menu::Agents) || folderless() {
+            return;
+        }
+        ask_sessions();
+        if let Ok(clock) = set_interval_with_handle(ask_sessions, std::time::Duration::from_secs(4)) {
+            on_cleanup(move || clock.clear());
+        }
+    });
+    let agents = Memo::new(move |_| state.with(ChatState::agents));
+    let working = move || agents.with(|a| a.iter().filter(|a| !a.done).count());
+    // Va a la línea del agente y la abre.
+    let go_to = move |key: usize| {
+        menu.set(None);
+        opened.update(|o| {
+            o.insert(key);
+        });
+        request_animation_frame(move || if let Ok(Some(el)) = document().query_selector(&format!(".log [data-item='{key}']")) {
+            el.scroll_into_view();
+        });
     };
     let show_chats = move || {
         menu.set(None);
@@ -1060,7 +1088,7 @@ fn App() -> impl IntoView {
                         let empty = output.is_empty() && matches!(detail.trim(), "" | "{}");
                         let content = StoredValue::new((detail, output));
                         view! {
-                            <details class="step tool" class:command=command class:empty=empty class:bad=!ok class:running=!done open=open
+                            <details class="step tool" data-item=key class:command=command class:empty=empty class:bad=!ok class:running=!done open=open
                                 on:toggle=move |e| { let on = event_target::<web_sys::HtmlDetailsElement>(&e).open(); if on != open.get_untracked() { opened.update(|o| { if on { o.insert(key); } else { o.remove(&key); } }) } }>
                                 <summary title=hover><strong>{name}</strong>{(!about.is_empty()).then(|| view! { <span class="about">{about}</span> })}<code>{preview}</code><span class="lines">{lines}</span><span class="sr">{status}</span></summary>
                                 <Show when=move || open.get()>{move || {
@@ -1436,6 +1464,41 @@ fn App() -> impl IntoView {
                     }).collect_view()}
                 </div>
             </Show>
+            <Show when=move || menu.get() == Some(Menu::Agents)>
+                <div class="menu agents" role="menu" aria-label=say("Agentes y otras sesiones")>
+                    <div class="scroll">
+                        <h2>{say("Agentes")}</h2>
+                        <Show when=move || agents.with(Vec::is_empty)><p class="note">{say("Cuando el modelo abra agentes, se ven acá.")}</p></Show>
+                        {move || agents.get().into_iter().map(|a| {
+                            let status = if !a.done { say("en curso") } else if a.ok { say("listo") } else { say("no se hizo") };
+                            let about = if a.done || a.step.is_empty() { status } else { format!("{status} · {}", a.step) };
+                            view! {
+                                <button role="menuitem" on:click=move |_| go_to(a.key)>
+                                    <span class="dot" class:on=!a.done class:ok={a.done && a.ok} class:bad={a.done && !a.ok}></span>
+                                    <span class="label">{a.title}<small>{about}</small></span>
+                                </button>
+                            }
+                        }).collect_view()}
+                        {(!folderless()).then(|| view! {
+                            <h2>{say("Otras sesiones del proyecto")}</h2>
+                            {move || sessions.get().map(|all| if all.is_empty() {
+                                view! { <p class="note">{say("No hay otras abiertas")}</p> }.into_any()
+                            } else {
+                                all.into_iter().map(|s| {
+                                    let (chat, status) = (s.chat.clone(), if s.busy { say("trabajando") } else { say("libre") });
+                                    let place = if s.chat.is_none() { format!(" · {}", say("fuera de Kravn")) } else { String::new() };
+                                    view! {
+                                        <button role="menuitem" title=s.task disabled=s.chat.is_none() on:click=move |_| if let Some(c) = &chat { menu.set(None); post(&serde_json::json!({"type": "show_chat", "chat": c}).to_string()) }>
+                                            <span class="dot" class:on=s.busy></span>
+                                            <span class="label">{s.name}<small>{format!("{status} · {}{place}", s.model)}</small></span>
+                                        </button>
+                                    }
+                                }).collect_view().into_any()
+                            })}
+                        })}
+                    </div>
+                </div>
+            </Show>
             <Show when=move || menu.get() == Some(Menu::Usage)>
                 <div class="menu usage" role="menu" aria-label=say("Uso")>
                     <h2>{say("Memoria de la conversación")}</h2>
@@ -1556,6 +1619,11 @@ fn App() -> impl IntoView {
                             {move || ultracode.get().then_some(" · ultracode")}
                         </span>
                         <span inner_html=icon::DOWN></span>
+                    </button>
+                    <button class="pill" class:working=move || { working() > 0 } title=move || match working() { 0 => say("Agentes y otras sesiones"), n => say(&format!("Agentes trabajando: {n}")) }
+                        aria-label=move || match working() { 0 => say("Agentes y otras sesiones"), n => say(&format!("Agentes trabajando: {n}")) }
+                        aria-expanded=move || (menu.get() == Some(Menu::Agents)).to_string() on:click=move |_| toggle(Menu::Agents)>
+                        <span inner_html=icon::AGENTS></span>{move || Some(working()).filter(|n| *n > 0)}
                     </button>
                     {move || editor.get().map(|a| view! {
                         <button class="pill context" class:off=move || !use_editor.get() aria-pressed=move || use_editor.get().to_string()

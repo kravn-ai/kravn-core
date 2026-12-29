@@ -465,5 +465,13 @@
  "Ejecutar en la terminal": "在终端中运行",
  "Usar la computadora": "使用电脑",
  "Abre tus programas, aprieta botones y escribe. Pide permiso para cada uno. La app Kravn tiene que estar abierta": "打开你的程序、点击按钮并输入文字。每个程序都会请求许可。Kravn 应用必须处于打开状态",
- "Puede usar la computadora. Tocá para quitarlo": "可以使用电脑。点击即可关闭"
+ "Puede usar la computadora. Tocá para quitarlo": "可以使用电脑。点击即可关闭",
+ "Agentes y otras sesiones": "智能体和其他会话",
+ "Agentes trabajando: {}": "正在工作的智能体：{}",
+ "Cuando el modelo abra agentes, se ven acá.": "模型启动智能体后，会显示在这里。",
+ "Otras sesiones del proyecto": "项目中的其他会话",
+ "No hay otras abiertas": "没有其他打开的会话",
+ "trabajando": "工作中",
+ "libre": "空闲",
+ "fuera de Kravn": "在 Kravn 之外"
 }

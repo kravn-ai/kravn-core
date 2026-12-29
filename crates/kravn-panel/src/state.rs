@@ -33,7 +33,7 @@ impl Kind {
         match title {
             "Comando" | "Ejecutar comando" => Kind::Command,
             "Tu respuesta" => Kind::Note,
-            t if t.starts_with("Aviso: ") || t.starts_with("Workflow «") => Kind::Note,
+            t if t.starts_with("Aviso: ") || t.starts_with("Workflow «") || t.starts_with("Agente ") => Kind::Note,
             _ => Kind::Other,
         }
     }
@@ -146,6 +146,18 @@ pub fn working(total: u64, quiet: u64) -> String {
     }
 }
 
+/// Un agente o un workflow de esta conversación.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Agent {
+    /// El elemento donde está su línea.
+    pub key: usize,
+    pub title: String,
+    /// Lo último que hizo.
+    pub step: String,
+    pub done: bool,
+    pub ok: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
     pub id: String,
@@ -205,6 +217,18 @@ impl ChatState {
             }
         }
         s
+    }
+
+    /// Los que trabajan y los que ya terminaron desde el último mensaje del usuario.
+    pub fn agents(&self) -> Vec<Agent> {
+        let asked = self.items.iter().rposition(|i| matches!(i.body, Body::User(..))).unwrap_or(0);
+        self.items.iter().enumerate().filter_map(|(n, i)| match &i.body {
+            Body::Tool { id, title, detail, done, ok, .. } if (id.starts_with("agent-") || id.starts_with("workflow-")) && (!done || n >= asked) => {
+                let step = detail.lines().rev().find_map(|l| l.strip_prefix("· ")).unwrap_or_default();
+                Some(Agent { key: i.key, title: title.clone(), step: step.into(), done: *done, ok: *ok })
+            }
+            _ => None,
+        }).collect()
     }
 
     pub fn answered(&mut self, id: &str) {
@@ -290,11 +314,20 @@ impl ChatState {
             Event::Ended { outcome, seconds, .. } => self.push(Body::Ended(outcome, seconds)),
             Event::Done { .. } => {
                 self.busy = false;
+                // Si el programa se cerró de golpe, sus agentes ya no van a avisar.
+                for i in &mut self.items {
+                    if let Body::Tool { id, done: done @ false, ok, .. } = &mut i.body {
+                        if id.starts_with("agent-") {
+                            (*done, *ok) = (true, false);
+                            i.version += 1;
+                        }
+                    }
+                }
                 self.asks.clear();
                 self.questions.clear();
             }
             // No pertenecen a una conversación: los atiende el panel.
-            Event::Provider { .. } | Event::Outside { .. } | Event::Imported { .. } | Event::SignedOut { .. } | Event::SignIn { .. } | Event::Skills { .. } | Event::Files { .. } | Event::Chats { .. } | Event::History { .. } | Event::Attach { .. } | Event::Editor { .. } | Event::Limits { .. } | Event::Diff { .. } | Event::Editing { .. } | Event::Found { .. } | Event::Suggestion { .. } | Event::Moded { .. } | Event::Connected { .. } => {}
+            Event::Provider { .. } | Event::Outside { .. } | Event::Imported { .. } | Event::SignedOut { .. } | Event::SignIn { .. } | Event::Skills { .. } | Event::Files { .. } | Event::Chats { .. } | Event::Sessions { .. } | Event::History { .. } | Event::Attach { .. } | Event::Editor { .. } | Event::Limits { .. } | Event::Diff { .. } | Event::Editing { .. } | Event::Found { .. } | Event::Suggestion { .. } | Event::Moded { .. } | Event::Connected { .. } => {}
         }
     }
 }
@@ -411,6 +444,26 @@ mod tests {
         let s = ChatState::restore(vec![Entry::Event { event: text("listo") }, Entry::Event { event: Event::Ended { chat: "c".into(), outcome: Outcome::Completed, seconds: 66 } }]);
         assert_eq!(s.items[1].body, Body::Ended(Outcome::Completed, 66));
         assert_eq!([0, 40, 60, 66, 3600, 3725].map(duration), ["1 s", "40 s", "1 min", "1 min 6 s", "1 h", "1 h 2 min"]);
+    }
+
+    #[test]
+    fn agents_show_who_works_and_who_finished() {
+        let mut s = ChatState::default();
+        let agent = |id: &str, detail: &str, done| Event::Tool { chat: "c".into(), id: id.into(), title: format!("Agente {id} · x"), detail: detail.into(), done, ok: done, about: String::new(), output: String::new() };
+        s.user("uno".into(), 1, vec![]);
+        s.apply(agent("agent-viejo", "", true));
+        s.user("dos".into(), 2, vec![]);
+        s.apply(agent("agent-a", "la tarea\n· Leer a\n· Leer b", false));
+        s.apply(agent("agent-b", "", true));
+        s.apply(agent("otra", "", false));
+        let seen = |s: &ChatState| s.agents().into_iter().map(|a| (a.title, a.step, a.done, a.ok)).collect::<Vec<_>>();
+        assert_eq!(seen(&s), [("Agente agent-a · x".into(), "Leer b".into(), false, false), ("Agente agent-b · x".into(), String::new(), true, true)]);
+        // Se escribe mientras trabaja: sigue a la vista.
+        s.user("tres".into(), 3, vec![]);
+        assert_eq!(seen(&s).len(), 1);
+        // Terminó el pedido sin que avisara: no queda como si trabajara.
+        s.apply(Event::Done { chat: "c".into() });
+        assert!(s.agents().is_empty());
     }
 
     #[test]

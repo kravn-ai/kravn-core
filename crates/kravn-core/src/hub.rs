@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
-use kravn_protocol::{ASIDE, Attachment, Decision, Entry, Event, Mode, Outcome, ProviderId, Request};
+use kravn_protocol::{ASIDE, Attachment, Decision, Entry, Event, Mode, Open, Outcome, ProviderId, Request};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 use crate::providers::is_compact;
@@ -162,6 +162,18 @@ impl Hub {
             Request::ListChats { cwd } => {
                 let (events, data, days) = (self.events.clone(), self.data.clone(), self.archive_days);
                 tokio::task::spawn_blocking(move || events.send(Event::Chats { chats: history::list(&data, cwd.as_ref(), days) }));
+            }
+            Request::ListSessions { cwd, chat } => {
+                let (events, env, data) = (self.events.clone(), self.env.clone(), self.data.clone());
+                let root = root_of(&env, cwd.as_ref());
+                tokio::spawn(async move {
+                    let all = peers::others(&data, &root, &chat);
+                    let ours: Vec<String> = all.iter().cloned().chain(peers::live(&data, &chat)).filter_map(|c| c.session).collect();
+                    let outside = peers::outside(&env, &root, &ours).await;
+                    let sessions = all.into_iter().map(|c| Open { model: c.model_name(), chat: Some(c.chat), name: c.name, busy: c.busy, task: c.task })
+                        .chain(outside.into_iter().map(|o| Open { chat: None, name: o.name, model: "Claude Code".into(), busy: o.busy, task: String::new() }));
+                    let _ = events.send(Event::Sessions { sessions: sessions.collect() });
+                });
             }
             Request::ListOutside { cwd } => {
                 let (events, env, cwd) = (self.events.clone(), self.env.clone(), PathBuf::from(cwd));
