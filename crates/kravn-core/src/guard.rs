@@ -105,8 +105,7 @@ pub fn ours(list: &Value, command: &str) -> Vec<(String, String, bool)> {
 }
 
 pub fn command() -> Result<String> {
-    let exe = std::env::current_exe()?;
-    Ok(format!("'{}' hook", exe.to_string_lossy().replace('\'', r"'\''")))
+    Ok(format!("{} hook", crate::place::in_shell(&crate::place::program()?)))
 }
 
 /// Una acción del modelo, con los nombres que usa Claude.

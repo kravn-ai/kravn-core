@@ -259,7 +259,7 @@ impl Agent {
         if s.worker.is_some_and(|w| self.workers.contains_key(&w)) {
             return s.worker;
         }
-        let mut cmd = tokio::process::Command::new(&s.hello.exe);
+        let mut cmd = tokio::process::Command::new(crate::place::now(&s.hello.exe));
         // En su propio grupo: lo que está en curso termina aunque se cierre el agente.
         let started = cmd.arg("work").env_clear().envs(&s.hello.env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn();
         let mut child = match started {
@@ -624,7 +624,7 @@ fn launch(data: &Path, hello: &Hello) -> Result<()> {
     let log = data.join("agent.log");
     let small = log.metadata().is_ok_and(|m| m.len() < 1 << 20);
     let log = File::options().create(true).write(true).append(small).truncate(!small).open(log)?;
-    let mut cmd = std::process::Command::new(&hello.exe);
+    let mut cmd = std::process::Command::new(crate::place::now(&hello.exe));
     use std::os::unix::process::CommandExt;
     let mut child = cmd.arg("agent").env_clear().envs(&hello.env).current_dir("/").stdin(Stdio::null()).stdout(Stdio::null()).stderr(log).process_group(0).spawn().context("No se pudo iniciar el agente de Kravn")?;
     // Sin esperarlo, al cerrarse quedaría anotado como un proceso muerto.

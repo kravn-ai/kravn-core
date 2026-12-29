@@ -13,6 +13,7 @@ pub mod mcp;
 pub mod memory;
 pub mod outside;
 pub mod peers;
+pub mod place;
 pub mod process;
 pub mod providers;
 pub mod rules;

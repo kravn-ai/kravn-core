@@ -86,7 +86,7 @@ impl Hub {
                 let task = tokio::spawn(async move {
                     let mut seen = detect::ollama_has(&env.ollama_url).await;
                     loop {
-                        if events.send(Event::Provider { status: detect::ollama(&env, &engine, &home, &cwd).await }).is_err() {
+                        if events.send(Event::Provider { status: detect::ollama(&env, &crate::place::now(&engine), &home, &cwd).await }).is_err() {
                             return;
                         }
                         loop {
@@ -384,7 +384,7 @@ impl Factory {
     /// Después de una descarga, el modelo nuevo aparece en el menú.
     pub fn refresh_ollama(&self, cwd: &std::path::Path, events: &Events) {
         let (f, cwd, events) = (self.clone(), cwd.to_path_buf(), events.clone());
-        tokio::spawn(async move { events.send(Event::Provider { status: detect::ollama(&f.env, &f.engine, &f.data.join("engine"), &cwd).await }) });
+        tokio::spawn(async move { events.send(Event::Provider { status: detect::ollama(&f.env, &crate::place::now(&f.engine), &f.data.join("engine"), &cwd).await }) });
     }
 
     pub async fn create(&self, provider: ProviderId, model: &str, events: Events, session: Session) -> Result<Provider> {
@@ -403,7 +403,7 @@ impl Factory {
             }
             ProviderId::Ollama => {
                 let launch = Launch {
-                    bin: self.engine.clone(),
+                    bin: crate::place::now(&self.engine),
                     args: vec![],
                     codex_home: Some(self.data.join("engine")),
                     model_provider: Some("ollama".into()),
@@ -895,10 +895,10 @@ async fn run_chat(factory: Factory, events: Events, imported: Arc<Mutex<Vec<Stri
                             }
                             None => host.insert(Host::start(factory.clone(), chat.clone(), events.clone(), record.clone(), parent, peer.clone(), inbox.clone())?),
                         };
-                        context.delegate(&std::env::current_exe()?, &host.socket(), if aside { None } else { Some(reader) });
+                        context.delegate(&crate::place::program()?, &host.socket(), if aside { None } else { Some(reader) });
                         // Planificando no se toca nada.
                         if computer && !aside && mode != Mode::Plan {
-                            context.use_computer(&std::env::current_exe()?, &factory.data, &host.socket());
+                            context.use_computer(&crate::place::program()?, &factory.data, &host.socket());
                         }
                         if !peer.is_open() && !aside {
                             let id = session.lock().unwrap().clone();
