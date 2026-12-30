@@ -88,8 +88,9 @@ pub fn context(title: &str, detail: &str) -> Option<(String, String)> {
 
 /// "Leer /casa/app/lib.rs" → "Leer lib.rs". Solo acorta títulos que terminan en una ruta absoluta.
 pub fn short_title(title: &str) -> String {
-    match title.split_once(" /") {
-        Some((verb, path)) if !verb.contains(' ') => format!("{verb} {}", path.rsplit('/').next().unwrap_or(path)),
+    let full = |p: &str| p.starts_with('/') || p.get(1..3) == Some(":\\") && p.starts_with(|c: char| c.is_ascii_alphabetic());
+    match title.split_once(' ') {
+        Some((verb, path)) if full(path) => format!("{verb} {}", path.rsplit(['/', '\\']).next().unwrap_or(path)),
         _ => title.into(),
     }
 }

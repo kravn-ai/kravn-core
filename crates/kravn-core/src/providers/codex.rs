@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -69,6 +70,11 @@ struct Shared {
 /// Huellas de los hooks de Kravn que ya informó Codex.
 static HASHES: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
 
+/// El Codex del usuario no tiene elegido cómo aislar los comandos en Windows.
+static CONTAIN: AtomicBool = AtomicBool::new(false);
+/// Ya se avisó que Linux no deja aislarlos.
+static WARNED: AtomicBool = AtomicBool::new(false);
+
 const TEAM: &str = "Podés abrir agentes por tu cuenta, sin que el usuario lo pida, como dice «Repartir el trabajo» en tus instrucciones: solo para partes que llevan varios minutos cada una. Antes de terminar tu respuesta, esperá a todos los que abriste.";
 const LIMITS: &str = "kravn-limits";
 
@@ -120,6 +126,8 @@ fn inside(cwd: &Path, path: &Path) -> bool {
     use std::path::Component;
     let path = cwd.join(path);
     let private = |c: Component| matches!(c, Component::ParentDir) || [".git", ".codex", ".agents", ".claude", ".kravn"].iter().any(|n| c.as_os_str().eq_ignore_ascii_case(n));
+    // Windows abre `.git` también con otros nombres: `GIT~1`, `.git.`, `.git::$DATA`.
+    let private = |c: Component| private(c) || cfg!(windows) && { let n = c.as_os_str().to_string_lossy(); n.contains(['~', ':']) || n.ends_with(['.', ' ']) };
     let Ok(rest) = path.strip_prefix(cwd) else { return false };
     let real = path.ancestors().find(|p| p.symlink_metadata().is_ok()).and_then(|p| p.canonicalize().ok());
     !rest.components().any(private) && real.zip(cwd.canonicalize().ok()).is_some_and(|(p, c)| p.starts_with(c))
@@ -223,12 +231,17 @@ impl Codex {
     /// `true` si abrió una conversación nueva, `false` si retomó la anterior.
     /// Abre el programa con los permisos y hooks del proyecto puestos.
     async fn open(&mut self, turn: &Turn) -> Result<Conn> {
-        let home = std::env::var_os("HOME").unwrap_or_default();
-        let settings = turn.guard.as_ref().map(|g| guard::Settings::load(home.as_ref(), &g.project)).transpose()?.unwrap_or_default();
+        let home = crate::os::home();
+        let settings = turn.guard.as_ref().map(|g| guard::Settings::load(&home, &g.project)).transpose()?.unwrap_or_default();
         let command = guard::command()?;
         let known = HASHES.lock().unwrap().clone();
         let args = guard::args(&settings, &command, &[]);
         let mut conn = self.spawn(turn, guard::args(&settings, &command, &known)).await?;
+        // Sin nada elegido, Codex no aísla los comandos en Windows y pide permiso para cada uno.
+        if cfg!(windows) && !self.contained() && conn.call("windowsSandbox/readiness", Value::Null).await.is_ok_and(|r| r["status"] == "notConfigured") {
+            CONTAIN.store(true, Ordering::Relaxed);
+            conn = self.spawn(turn, guard::args(&settings, &command, &known)).await?;
+        }
         if args.is_empty() {
             return Ok(conn);
         }
@@ -249,8 +262,16 @@ impl Codex {
         Ok(conn)
     }
 
+    /// Si a este programa le toca el aislamiento que elige Kravn. En el Codex del usuario, solo si no eligió otro.
+    fn contained(&self) -> bool {
+        self.launch.model_provider.is_some() || CONTAIN.load(Ordering::Relaxed)
+    }
+
     async fn spawn(&self, turn: &Turn, extra: Vec<String>) -> Result<Conn> {
         let mut cmd = Command::new(&self.launch.bin);
+        if cfg!(windows) && self.contained() {
+            cmd.args(["-c", "windows.sandbox=\"unelevated\""]);
+        }
         cmd.args(python()).args(extra).args(&self.launch.args).current_dir(&turn.cwd);
         if let Some(g) = &turn.guard {
             cmd.env(guard::SOCKET, &g.socket).env(guard::PROJECT, &g.project);
@@ -507,7 +528,7 @@ async fn read_loop(mut rx: mpsc::UnboundedReceiver<Value>, tx: mpsc::UnboundedSe
 fn ask(s: &Shared, method: &str, p: &Value) -> Option<(String, String)> {
     let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
     match method {
-        "item/commandExecution/requestApproval" => Some(("Ejecutar comando".into(), text("command"))),
+        "item/commandExecution/requestApproval" => Some(("Ejecutar comando".into(), bare(&text("command")))),
         "item/fileChange/requestApproval" => {
             let detail = p["itemId"].as_str().and_then(|i| s.changes.get(i)).map(|c| c.iter().map(|c| format!("{}\n{}", c.0, c.2)).collect::<Vec<_>>().join("\n"));
             Some(("Modificar archivos".into(), detail.unwrap_or_else(|| text("reason"))))
@@ -565,6 +586,10 @@ fn notify(s: &mut Shared, method: &str, p: &Value, events: &Events) {
             let u = &p["tokenUsage"];
             let (Some(used), Some(window)) = (u["last"]["totalTokens"].as_u64(), u["modelContextWindow"].as_u64()) else { return };
             Event::Usage { chat, used, window }
+        }
+        "configWarning" if p["summary"].as_str().is_some_and(exposed) && !WARNED.swap(true, Ordering::Relaxed) => {
+            // Como aviso y no como error: la respuesta puede salir bien.
+            Event::Tool { chat, id: "isolation".into(), title: "Aviso: el sistema no deja aislar los comandos de GPT y los modelos locales, y algunos van a fallar. Instalá `bubblewrap` y, en Ubuntu, su perfil de AppArmor.".into(), detail: String::new(), done: true, ok: true, about: String::new(), output: String::new() }
         }
         "account/rateLimits/updated" => return limits(&p["rateLimits"], events),
         "turn/completed" => {
@@ -641,6 +666,13 @@ fn helped(s: &mut Shared, method: &str, p: &Value, events: &Events) {
     let _ = events.send(h.show(&chat, ok));
 }
 
+/// Codex avisa que Linux no deja aislar los comandos. Si solo falta el `bubblewrap` del sistema usa el que trae, que
+/// funciona salvo donde AppArmor lo impide, como en Ubuntu.
+fn exposed(warning: &str) -> bool {
+    let blocked = || std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").is_ok_and(|t| t.trim() == "1");
+    warning.contains("bubblewrap") && (warning.contains("namespaces") || blocked())
+}
+
 fn signed_out(error: &Value) -> bool {
     let info = &error["codexErrorInfo"];
     info == "unauthorized" || info.as_object().is_some_and(|o| o.values().any(|v| v["httpStatusCode"] == 401))
@@ -679,12 +711,20 @@ fn python() -> Vec<String> {
     ["-c", "allow_login_shell=false", "-c", &set].map(String::from).into()
 }
 
-/// Codex corre todo con `/bin/zsh -lc '…'`: se muestra solo lo de adentro.
+/// Codex corre todo con una terminal, como `/bin/zsh -lc '…'` o `powershell.exe -Command '…'`: se muestra solo lo de adentro.
 fn bare(command: &str) -> String {
-    let inner = ["/bin/zsh -lc ", "/bin/bash -lc ", "zsh -lc ", "bash -lc "].iter().find_map(|p| command.strip_prefix(p));
-    let plain = |t: &str| t.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')).map(|t| t.replace("'\"'\"'", "'").replace("'\\''", "'"))
-        .or_else(|| t.strip_prefix('"').and_then(|t| t.strip_suffix('"')).filter(|t| !t.contains(['"', '\\'])).map(Into::into));
-    inner.and_then(plain).unwrap_or_else(|| command.into())
+    let inner = || {
+        let mut parts = shlex::split(command)?;
+        let inside = parts.pop()?;
+        let (shell, flags) = parts.split_first()?;
+        let shell = shell.rsplit(['/', '\\']).next()?.to_lowercase();
+        let known = matches!(shell.strip_suffix(".exe").unwrap_or(&shell), "zsh" | "bash" | "sh" | "pwsh" | "powershell" | "cmd");
+        let (last, before) = flags.split_last()?;
+        let plain = matches!(last.as_str(), "-lc" | "-c" | "-Command" | "/c") && before.iter().all(|f| f == "-NoProfile");
+        let inside = inside.strip_prefix("try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n").map(Into::into).unwrap_or(inside);
+        (known && plain).then_some(inside)
+    };
+    inner().unwrap_or_else(|| command.into())
 }
 
 fn tool(item: &Value) -> Option<(String, String)> {
@@ -714,10 +754,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_command_is_shown() {
+        for (command, shown) in [
+            ("/bin/zsh -lc 'echo x'", "echo x"),
+            ("/usr/bin/bash -c ls", "ls"),
+            (r#"/bin/zsh -lc "echo 'a b' \"c\"""#, r#"echo 'a b' "c""#),
+            (r#""C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -Command "Write-Output 'hola'""#, "Write-Output 'hola'"),
+            (r#""C:\\WINDOWS\\system32\\cmd.exe" /c "dir \"C:\\x y\"""#, r#"dir "C:\x y""#),
+            ("rm x", "rm x"),
+            ("bash script.sh", "bash script.sh"),
+            ("python -c 'print(1)'", "python -c 'print(1)'"),
+        ] {
+            assert_eq!(bare(command), shown);
+        }
+    }
+
+    #[test]
     fn only_project_files_count_as_edits() {
         let (dir, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        std::os::unix::fs::symlink(out.path(), dir.path().join("enlace")).unwrap();
-        for (path, ok) in [("a.txt", true), ("nueva/b.txt", true), ("../x", false), ("/etc/hosts", false), ("enlace/x", false), (".git/config", false), ("sub/.claude/settings.json", false)] {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&out, dir.path().join("enlace")).unwrap();
+        #[cfg(windows)]
+        assert!(!inside(dir.path(), out.path()) && !inside(dir.path(), "GIT~1/config".as_ref()) && !inside(dir.path(), ".git./config".as_ref()));
+        for (path, ok) in [("a.txt", true), ("nueva/b.txt", true), ("../x", false), ("/etc/hosts", false), ("enlace/x", cfg!(windows)), (".git/config", false), ("sub/.claude/settings.json", false)] {
             assert_eq!(inside(dir.path(), path.as_ref()), ok, "{path}");
         }
         assert!(inside(dir.path(), &dir.path().join("a.txt")));

@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 use serde_json::json;
 
+use crate::os::slashes;
 use crate::skills::{entries, read_json, roots, COMMANDS, SKILLS};
 use crate::{agents, mcp, memory};
 
@@ -65,7 +66,7 @@ fn project(root: &Path, changed: &mut Vec<String>) -> Result<()> {
         files(&base, &mut found);
         for file in found.into_iter().filter(|f| f.extension().is_some_and(|e| e == extension)) {
             let rel = file.strip_prefix(&base)?.with_extension("md");
-            add(file.clone(), format!("{to}/{}", rel.display()), convert);
+            add(file.clone(), format!("{to}/{}", slashes(&rel)), convert);
         }
     }
     let servers: Vec<PathBuf> = [".mcp.json", ".codex/config.toml"].iter().map(|f| root.join(f)).filter(|f| f.is_file()).collect();
@@ -89,7 +90,7 @@ fn project(root: &Path, changed: &mut Vec<String>) -> Result<()> {
             if !safe {
                 continue;
             }
-            let to = if unit.from.is_dir() { format!("{}/{}", unit.to, file.strip_prefix(&unit.from)?.display()) } else { unit.to.clone() };
+            let to = if unit.from.is_dir() { format!("{}/{}", unit.to, slashes(file.strip_prefix(&unit.from)?)) } else { unit.to.clone() };
             let Ok(original) = std::fs::read(&file) else { continue };
             let content = match unit.convert {
                 Convert::None => original,
@@ -101,7 +102,7 @@ fn project(root: &Path, changed: &mut Vec<String>) -> Result<()> {
             };
             let target = kravn.join(&to);
             let current = std::fs::read(&target).ok();
-            let key = file.strip_prefix(root)?.display().to_string();
+            let key = slashes(file.strip_prefix(root)?);
             if update(&mut record, key, hash(&content), current.as_deref().map(hash)) {
                 if !wrote {
                     memory::write_ignore(root)?;
@@ -128,7 +129,7 @@ fn project(root: &Path, changed: &mut Vec<String>) -> Result<()> {
         // Una configuración que git ignora puede tener claves: se sigue leyendo en su lugar.
         for file in servers.iter().filter(|f| !ignored.contains(f)) {
             for (name, server) in mcp::portable(file) {
-                let key = format!("{}#{name}", file.strip_prefix(root)?.display());
+                let key = format!("{}#{name}", slashes(file.strip_prefix(root)?));
                 let current = own["mcpServers"].get(&name).map(|v| hash(v.to_string().as_bytes()));
                 if update(&mut record, key, hash(server.to_string().as_bytes()), current) {
                     if !own.is_object() {
@@ -311,11 +312,12 @@ mod tests {
     fn what_git_ignores_and_links_to_outside_stay_private() {
         let home = tempfile::tempdir().unwrap();
         let base = tempfile::tempdir().unwrap();
-        let r = &base.path().canonicalize().unwrap().join("repo");
+        let r = &crate::os::real(base.path()).unwrap().join("repo");
         put(base.path(), "clave", "SECRETO");
         put(r, ".gitignore", ".codex/\n.claude/skills/privada/\n");
         put(r, ".claude/skills/privada/SKILL.md", "p");
         put(r, ".claude/skills/s/SKILL.md", "s");
+        #[cfg(unix)]
         std::os::unix::fs::symlink(base.path().join("clave"), r.join(".claude/skills/s/clave")).unwrap();
         put(r, ".codex/config.toml", "[mcp_servers.x]\ncommand='x'\nenv={K='SECRETO'}\n");
         let git = |args: &[&str]| Command::new("git").arg("-C").arg(r).args(args).output().unwrap();

@@ -10,6 +10,7 @@ use anyhow::{bail, Context, Result};
 use kravn_protocol::Change;
 
 use crate::detect::Env;
+use crate::os;
 
 /// Un archivo nuevo más grande que esto no se copia.
 const MAX_NEW: u64 = 20 << 20;
@@ -30,7 +31,7 @@ pub struct Store {
 pub fn git_program(env: &Env) -> Option<PathBuf> {
     let git = env.find("git")?;
     // El de macOS sin las herramientas instaladas abre una ventana para instalarlas.
-    let stub = git == Path::new("/usr/bin/git") && !Command::new("/usr/bin/xcode-select").arg("-p").output().is_ok_and(|o| o.status.success());
+    let stub = cfg!(target_os = "macos") && git == Path::new("/usr/bin/git") && !Command::new("/usr/bin/xcode-select").arg("-p").output().is_ok_and(|o| o.status.success());
     (!stub).then_some(git)
 }
 
@@ -41,7 +42,7 @@ impl Store {
         let dir = data.join("snapshots").join(name);
         let s = Store { git, index: dir.join(format!("index-{chat}")), dir, root: root.into() };
         if !s.dir.join("HEAD").exists() {
-            std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&s.dir)?;
+            os::private_dir(&s.dir)?;
             s.run(&["init", "-q"])?;
             for (k, v) in [("core.autocrlf", "false"), ("core.safecrlf", "false"), ("core.fsmonitor", "false"), ("core.quotepath", "false"), ("gc.auto", "0")] {
                 s.run(&["config", k, v])?;
@@ -56,7 +57,7 @@ impl Store {
             let objects = root.join(".git/objects");
             if objects.is_dir() {
                 std::fs::create_dir_all(s.dir.join("objects/info"))?;
-                std::fs::write(s.dir.join("objects/info/alternates"), format!("{}\n", objects.display()))?;
+                std::fs::write(s.dir.join("objects/info/alternates"), format!("{}\n", os::slashes(&objects)))?;
             }
             if let Some(base) = base {
                 std::fs::copy(base, &s.index)?;
@@ -141,7 +142,6 @@ impl Store {
     }
 
     fn restore_one(&self, from: &str, to: &str, path: &str) -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         let file = self.root.join(inside(path)?);
         let (old, new) = (self.read(from, path)?, self.read(to, path)?);
         let meta = file.symlink_metadata().ok();
@@ -159,7 +159,11 @@ impl Store {
             bail!("queda fuera del proyecto");
         }
         let now = meta.map(|_| std::fs::read(&file)).transpose()?;
-        if now != old.map(|o| o.1) {
+        // En Windows, git suele guardar `\n` y dejar `\r\n` en la carpeta: se compara y se escribe como está el archivo.
+        let has = |b: &[u8]| b.windows(2).any(|w| w == b"\r\n");
+        let crlf = now.as_deref().is_some_and(has) && old.as_ref().is_some_and(|o| !has(&o.1));
+        let seen = if crlf { now.map(|n| replace(&n, b"\r\n", b"\n")) } else { now };
+        if seen != old.map(|o| o.1) {
             bail!("cambió después, así que lo dejé como está");
         }
         match new {
@@ -167,10 +171,8 @@ impl Store {
             Some((_, data)) if data.starts_with(b"version https://git-lfs") => bail!("está guardado con Git LFS"),
             Some((mode, data)) => {
                 std::fs::create_dir_all(file.parent().context("sin carpeta")?)?;
-                std::fs::write(&file, data)?;
-                let bits = std::fs::metadata(&file)?.permissions().mode();
-                let bits = if mode == "100755" { bits | 0o111 } else { bits & !0o111 };
-                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(bits))?;
+                std::fs::write(&file, if crlf && !has(&data) { replace(&data, b"\n", b"\r\n") } else { data })?;
+                os::set_executable(&file, mode == "100755")?;
             }
         }
         Ok(())
@@ -206,6 +208,16 @@ fn id(tree: &str) -> Result<&str> {
         bail!("Copia inválida");
     }
     Ok(tree)
+}
+
+fn replace(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let (mut out, mut i) = (Vec::with_capacity(text.len()), 0);
+    while i < text.len() {
+        let hit = text[i..].starts_with(from);
+        out.extend_from_slice(if hit { to } else { &text[i..=i] });
+        i += if hit { from.len() } else { 1 };
+    }
+    out
 }
 
 fn inside(path: &str) -> Result<&str> {
@@ -282,6 +294,21 @@ mod tests {
         assert!(a.read(&before, "a").is_err());
         // Después de limpiar se sigue pudiendo copiar.
         assert_eq!(open("c").take().unwrap(), before);
+    }
+
+    #[test]
+    fn undoing_keeps_the_line_endings_of_the_folder() {
+        let (data, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let file = root.path().join("a.txt");
+        // Como lo deja git en Windows: `\n` guardado y `\r\n` en la carpeta.
+        std::fs::write(root.path().join(".gitattributes"), "* text=auto\n").unwrap();
+        std::fs::write(&file, "uno\r\ndos\r\n").unwrap();
+        let s = Store::open(&env(), data.path(), root.path(), "c").unwrap();
+        let before = s.take().unwrap();
+        std::fs::write(&file, "uno\r\nDOS\r\n").unwrap();
+        let after = s.take().unwrap();
+        assert_eq!(s.restore(&after, &before, &["a.txt".into()]), (vec!["a.txt".to_string()], vec![]));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "uno\r\ndos\r\n");
     }
 
     #[test]

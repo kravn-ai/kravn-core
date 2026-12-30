@@ -1,7 +1,9 @@
 /target
 /vendor
 /dist
+/dist-*
 *.vsix
 .DS_Store
 node_modules/
 /.plan
+__pycache__/

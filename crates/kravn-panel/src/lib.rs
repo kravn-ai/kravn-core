@@ -103,7 +103,7 @@ fn model_key(m: &ModelInfo) -> String {
 }
 
 fn file_name(path: &str) -> String {
-    path.rsplit('/').next().unwrap_or(path).into()
+    path.rsplit(['/', '\\']).next().unwrap_or(path).into()
 }
 
 /// El mismo archivo, como si el usuario lo hubiera elegido a mano.

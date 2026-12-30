@@ -500,5 +500,6 @@
  "Más tarde": "Plus tard",
  "No se pudo instalar la versión {} de Kravn. Probá más tarde.": "Impossible d’installer Kravn {}. Réessayez plus tard.",
  "Abriendo el navegador…": "Ouverture du navigateur…",
- "No se pudo abrir la página para iniciar sesión": "Impossible d’ouvrir la page de connexion"
+ "No se pudo abrir la página para iniciar sesión": "Impossible d’ouvrir la page de connexion",
+ "Aviso: el sistema no deja aislar los comandos de GPT y los modelos locales, y algunos van a fallar. Instalá `bubblewrap` y, en Ubuntu, su perfil de AppArmor.": "Avis : le système ne permet pas d’isoler les commandes de GPT et des modèles locaux, et certaines échoueront. Installez `bubblewrap` et, sur Ubuntu, son profil AppArmor."
 }

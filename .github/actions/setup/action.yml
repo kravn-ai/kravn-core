@@ -2,11 +2,15 @@ name: Set up a Kravn build
 description: >-
   Rust and its tools, the sibling repositories next to this one (they are found by relative
   path, and the check of languages reads the texts of all of them) and, in a release, the version of the tag.
+  It works on Mac, Linux and Windows.
 
 inputs:
   tools:
     description: Cargo tools to install, for taiki-e/install-action.
     default: wasm-bindgen@0.2.131
+  target:
+    description: Rust target of the program, if it isn't the one of this computer.
+    default: ""
   core:
     description: Build kravn-core, which leaves the dist/ that the screens take.
     default: "false"
@@ -14,31 +18,51 @@ inputs:
 runs:
   using: composite
   steps:
-    # A release takes the siblings from the same tag, if they have it; otherwise, from main.
+    # The siblings come from the same tag or branch, if they have it; otherwise, from main. One that is already
+    # there stays as it is. The scripts need the line endings they have in git, also on Windows.
     - name: Clone the sibling repositories
       shell: bash
       run: |
         cd "$GITHUB_WORKSPACE/.."
         for repo in kravn-computer kravn-core kravn-extension kravn-code kravn-local; do
-          [ "$repo" != "${GITHUB_REPOSITORY#*/}" ] || continue
+          [ ! -d "$repo" ] || continue
           url="https://github.com/kravn-ai/$repo.git"
           ref=main
-          if [ "$GITHUB_REF_TYPE" = tag ] && git ls-remote --exit-code --tags "$url" "refs/tags/$GITHUB_REF_NAME" >/dev/null; then
+          if git ls-remote --exit-code "$url" "refs/tags/$GITHUB_REF_NAME" "refs/heads/$GITHUB_REF_NAME" >/dev/null; then
             ref="$GITHUB_REF_NAME"
           fi
-          git clone --quiet --depth 1 --branch "$ref" "$url" "$repo"
+          git clone --config core.autocrlf=false --quiet --depth 1 --branch "$ref" "$url" "$repo"
           echo "- $repo: $ref, $(git -C "$repo" rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
         done
 
     - name: Take the version from the tag
       if: github.ref_type == 'tag'
       shell: bash
-      run: python3 "$GITHUB_ACTION_PATH/version.py" "${GITHUB_REF_NAME#v}"
+      env:
+        PYTHONUTF8: "1"
+      run: |
+        python=python3
+        python3 -c '' 2>/dev/null || python=python
+        "$python" "$GITHUB_ACTION_PATH/version.py" "${GITHUB_REF_NAME#v}"
 
     - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       with:
-        targets: wasm32-unknown-unknown
-    - if: inputs.tools != ''
+        targets: wasm32-unknown-unknown${{ inputs.target && format(',{0}', inputs.target) }}
+    # That action needs unzip for it, which the Windows runners don't have.
+    - name: Install wasm-bindgen on Windows
+      if: runner.os == 'Windows' && contains(inputs.tools, 'wasm-bindgen')
+      shell: bash
+      env:
+        VERSION: 0.2.131
+        SHA256: 35616827d8492f35aaca103a83ef0fe8a8f6b09b0f3996b892a79b80e5aebae2
+      run: |
+        name="wasm-bindgen-$VERSION-x86_64-pc-windows-msvc"
+        cd "$(cygpath "$RUNNER_TEMP")"
+        curl -fsSLO "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$VERSION/$name.tar.gz"
+        echo "$SHA256  $name.tar.gz" | sha256sum -c -
+        tar xzf "$name.tar.gz"
+        cygpath -w "$PWD/$name" >> "$GITHUB_PATH"
+    - if: inputs.tools != '' && (runner.os != 'Windows' || !contains(inputs.tools, 'wasm-bindgen'))
       uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
       with:
         tool: ${{ inputs.tools }}
@@ -47,6 +71,7 @@ runs:
         workspaces: |
           .
           ../kravn-core
+        key: ${{ inputs.target }}
         save-if: ${{ github.ref == 'refs/heads/main' }}
 
     - name: Build kravn-core

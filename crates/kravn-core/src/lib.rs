@@ -11,6 +11,7 @@ pub mod import;
 pub mod login;
 pub mod mcp;
 pub mod memory;
+pub mod os;
 pub mod outside;
 pub mod peers;
 pub mod place;
@@ -23,3 +24,7 @@ pub mod snapshots;
 pub mod workflow;
 pub mod worktree;
 pub mod guard;
+
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod support;

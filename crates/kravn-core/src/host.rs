@@ -13,13 +13,13 @@ use anyhow::{anyhow, bail, Context, Result};
 use kravn_protocol::{Decision, Event, Mode, ProviderId, Question, Request, Task, TaskStatus};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use tokio::sync::oneshot;
 
 use crate::agents::{self, Agent, Model};
 use crate::hub::{reader, Factory};
 use crate::memory::Record;
+use crate::os::{Listener, Stream};
 use crate::peers::{self, Message, Peer};
 use crate::providers::{Events, Turn};
 use crate::{context, detect, memory, schema};
@@ -89,11 +89,11 @@ pub struct Host {
 impl Host {
     pub(crate) fn start(factory: Factory, chat: String, events: Events, record: Arc<Mutex<Option<Record>>>, parent: Parent, peer: Arc<Peer>, inbox: UnboundedSender<Inbox>) -> Result<Arc<Self>> {
         let dir = tempfile::Builder::new().prefix("kravn-").tempdir()?;
-        let listener = UnixListener::bind(dir.path().join("s"))?;
+        let listener = Listener::bind(&dir.path().join("s"))?;
         let host = Arc::new(Host { factory, chat, events, record, parent: Mutex::new(parent), runs: Default::default(), count: Mutex::new(peers::now()), peer, asked: Default::default(), confirms: Default::default(), confirmed: Default::default(), inbox, dir });
         let weak = Arc::downgrade(&host);
         tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
+            while let Ok(stream) = listener.accept().await {
                 let Some(host) = weak.upgrade() else { break };
                 tokio::spawn(serve(host, stream));
             }
@@ -527,7 +527,7 @@ impl View<'_> {
 }
 
 /// Protocolo MCP con el programa que llamó.
-async fn serve(host: Arc<Host>, stream: UnixStream) {
+async fn serve(host: Arc<Host>, stream: Stream) {
     let (read, mut write) = stream.into_split();
     let (tx, mut rx) = unbounded_channel::<Value>();
     tokio::spawn(async move {
@@ -788,7 +788,7 @@ fn tool(agents: &[Agent], theirs: bool) -> Value {
 
 /// Une la entrada y salida estándar con el socket del núcleo.
 pub async fn bridge(socket: &Path) -> Result<()> {
-    let (mut read, mut write) = UnixStream::connect(socket).await?.into_split();
+    let (mut read, mut write) = Stream::connect(socket).await?.into_split();
     let (mut stdin, mut stdout) = (tokio::io::stdin(), tokio::io::stdout());
     tokio::select! {
         r = tokio::io::copy(&mut stdin, &mut write) => r?,
@@ -803,11 +803,7 @@ mod tests {
 
     /// Un `claude` simulado en una carpeta temporal.
     fn factory(home: &Path) -> Factory {
-        use std::os::unix::fs::PermissionsExt;
-        let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake.py");
-        let bin = home.join("claude");
-        std::fs::write(&bin, format!("#!/bin/sh\nFAKE_LOG='{}' exec python3 -I '{}' claude \"$@\"\n", home.join("log").display(), fake.display())).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::support::fake(home, "claude", "claude", &home.join("log"));
         let env = detect::Env { home: home.into(), path: vec![home.into()], ollama_url: "http://127.0.0.1:1".into() };
         Factory::new(env, "/no/existe".into(), home.into())
     }
@@ -834,7 +830,7 @@ mod tests {
         let parent = Parent { provider: ProviderId::Codex, model: "gpt".into(), mode: Mode::Ask, cwd: cwd.clone(), project: cwd.clone(), agents: crate::agents::list(home.path(), &cwd) };
         let (events, mut seen) = unbounded_channel();
         let host = Host::start(factory(home.path()), "c".into(), events, Arc::default(), parent, Arc::default(), unbounded_channel().0).unwrap();
-        let (read, mut write) = UnixStream::connect(host.socket()).await.unwrap().into_split();
+        let (read, mut write) = Stream::connect(host.socket()).await.unwrap().into_split();
         let mut lines = BufReader::new(read).lines();
         let mut call = async |id: u32, method: &str, params: Value| {
             write.write_all(format!("{}\n", json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})).as_bytes()).await.unwrap();
@@ -919,7 +915,7 @@ mod tests {
         let parent = Parent { provider: ProviderId::Codex, model: "gpt".into(), mode: Mode::Ask, cwd: home.path().into(), project: home.path().into(), agents: vec![] };
         let (events, mut seen) = unbounded_channel();
         let host = Host::start(factory(home.path()), "c".into(), events, Arc::default(), parent, Arc::default(), unbounded_channel().0).unwrap();
-        let (read, mut write) = UnixStream::connect(host.socket()).await.unwrap().into_split();
+        let (read, mut write) = Stream::connect(host.socket()).await.unwrap().into_split();
         let mut lines = BufReader::new(read).lines();
         for (answers, expected) in [(Some(vec![vec!["Sí".to_string()]]), json!([["Sí"]])), (None, Value::Null), (None, json!("once"))] {
             let ask = json!({"id": 1, "method": QUESTION, "params": {"questions": [{"question": "¿Puede?", "options": [{"label": "Sí"}]}]}});
@@ -939,7 +935,7 @@ mod tests {
         let parent = Parent { provider: ProviderId::Codex, model: "gpt".into(), mode: Mode::Ask, cwd: home.path().into(), project: home.path().into(), agents: vec![] };
         let (events, mut seen) = unbounded_channel();
         let host = Host::start(factory(home.path()), "c".into(), events, Arc::default(), parent, Arc::default(), unbounded_channel().0).unwrap();
-        let (read, mut write) = UnixStream::connect(host.socket()).await.unwrap().into_split();
+        let (read, mut write) = Stream::connect(host.socket()).await.unwrap().into_split();
         let mut lines = BufReader::new(read).lines();
         let wait = Duration::from_secs(10);
         // Pregunta en «Preguntar»; al pasar a «Sin permisos» la pendiente se contesta sola y la siguiente ni aparece.

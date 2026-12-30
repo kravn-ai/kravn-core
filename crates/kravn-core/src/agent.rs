@@ -8,7 +8,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::File;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -17,10 +16,11 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 use kravn_protocol::ASIDE;
+
+use crate::os::{self, Listener, Stream};
 
 /// Cuándo se compiló, en segundos desde 1970: manda el agente más nuevo.
 pub const BUILD: u64 = parse(env!("KRAVN_BUILD"));
@@ -130,10 +130,10 @@ pub async fn serve(data: &Path, build: u64) -> Result<()> {
     if lock.try_lock().is_err() {
         return Ok(());
     }
+    let _ = std::fs::write(data.join("agent.pid"), std::process::id().to_string());
     let path = socket(data);
     let _ = std::fs::remove_file(&path);
-    let listener = UnixListener::bind(&path).with_context(|| format!("No se pudo abrir {}", path.display()))?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    let listener = Listener::bind(&path).with_context(|| format!("No se pudo abrir {}", path.display()))?;
     let (tx, mut rx) = unbounded_channel();
     let mut agent = Agent { tx: tx.clone(), next: 0, screens: HashMap::new(), workers: HashMap::new(), live: HashMap::new(), shown: HashMap::new(), told: String::new(), build, retired: false, quit: false };
     let mut open = Some((listener, lock));
@@ -144,7 +144,7 @@ pub async fn serve(data: &Path, build: u64) -> Result<()> {
             // Primero lo que ya llegó: el estado queda al día antes de sumar otra pantalla.
             biased;
             Some(m) = rx.recv() => agent.take(m),
-            Ok((stream, _)) = async { match &open { Some((l, _)) => l.accept().await, None => std::future::pending().await } } => {
+            Ok(stream) = async { match &open { Some((l, _)) => l.accept().await, None => std::future::pending().await } } => {
                 next += 1;
                 tokio::spawn(screen(next, stream, tx.clone()));
             }
@@ -173,7 +173,7 @@ pub async fn serve(data: &Path, build: u64) -> Result<()> {
     }
 }
 
-async fn screen(id: u64, stream: UnixStream, to: UnboundedSender<In>) {
+async fn screen(id: u64, stream: Stream, to: UnboundedSender<In>) {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     let Ok(Some(first)) = lines.next_line().await else { return };
@@ -259,9 +259,10 @@ impl Agent {
         if s.worker.is_some_and(|w| self.workers.contains_key(&w)) {
             return s.worker;
         }
-        let mut cmd = tokio::process::Command::new(crate::place::now(&s.hello.exe));
-        // En su propio grupo: lo que está en curso termina aunque se cierre el agente.
-        let started = cmd.arg("work").env_clear().envs(&s.hello.env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn();
+        let mut cmd = std::process::Command::new(crate::place::now(&s.hello.exe));
+        // Lo que está en curso termina aunque se cierre el agente.
+        os::apart(cmd.arg("work").env_clear().envs(&s.hello.env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()));
+        let started = tokio::process::Command::from(cmd).spawn();
         let mut child = match started {
             Ok(c) => c,
             Err(e) => {
@@ -597,7 +598,7 @@ pub async fn connect(data: &Path, hello: &Hello) -> Result<Link> {
 }
 
 async fn greet(data: &Path, hello: &Hello) -> Option<Link> {
-    let (read, mut write) = UnixStream::connect(socket(data)).await.ok()?.into_split();
+    let (read, mut write) = Stream::connect(socket(data)).await.ok()?.into_split();
     write.write_all(format!("{}\n", serde_json::to_string(hello).ok()?).as_bytes()).await.ok()?;
     let mut lines = BufReader::new(read).lines();
     let first = tokio::time::timeout(Duration::from_secs(5), lines.next_line()).await.ok()?.ok()??;
@@ -629,8 +630,9 @@ fn launch(data: &Path, hello: &Hello) -> Result<()> {
     let small = log.metadata().is_ok_and(|m| m.len() < 1 << 20);
     let log = File::options().create(true).write(true).append(small).truncate(!small).open(log)?;
     let mut cmd = std::process::Command::new(crate::place::now(&hello.exe));
-    use std::os::unix::process::CommandExt;
-    let mut child = cmd.arg("agent").env_clear().envs(&hello.env).current_dir("/").stdin(Stdio::null()).stdout(Stdio::null()).stderr(log).process_group(0).spawn().context("No se pudo iniciar el agente de Kravn")?;
+    // Desde su propia carpeta: no traba el disco ni la carpeta del proyecto.
+    os::apart(cmd.arg("agent").env_clear().envs(&hello.env).current_dir(data).stdin(Stdio::null()).stdout(Stdio::null()).stderr(log));
+    let mut child = cmd.spawn().context("No se pudo iniciar el agente de Kravn")?;
     // Sin esperarlo, al cerrarse quedaría anotado como un proceso muerto.
     std::thread::spawn(move || child.wait());
     Ok(())

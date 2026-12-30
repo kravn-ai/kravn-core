@@ -1,3 +1,5 @@
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -10,13 +12,7 @@ struct Rig { dir: tempfile::TempDir, p: Provider, rx: UnboundedReceiver<Event> }
 
 /// Un ejecutable propio por prueba, para que cada una tenga su registro.
 fn script(dir: &Path, kind: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake.py");
-    let bin = dir.join(kind);
-    let log = dir.join("log");
-    std::fs::write(&bin, format!("#!/bin/sh\nFAKE_LOG='{}' exec python3 -I '{}' {kind} \"$@\"\n", log.display(), fake.display())).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    bin
+    support::fake(dir, kind, kind, &dir.join("log"))
 }
 
 fn rig(kind: &str) -> Rig {

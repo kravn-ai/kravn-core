@@ -111,17 +111,21 @@ fn list(all: &[Attachment]) -> String {
     files.join("\n")
 }
 
-/// Lo escrito en un archivo. Los PDF y los de Word se leen con lo que trae la Mac.
+/// Lo escrito en un archivo. Los PDF y los de Word se leen con lo que trae la Mac; en otro sistema, los PDF con
+/// `pdftotext` si está.
 pub fn text(path: &Path) -> Result<String> {
     use std::process::Command;
     const PDF: &str = "ObjC.import('PDFKit'); function run(a) { const d = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(a[0])); return d.isNil() ? '' : d.string.js }";
+    const MAC: bool = cfg!(target_os = "macos");
+    let unread = || format!("No se pudo leer {} como texto", path.display());
     let kind = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
     let out = match kind.as_str() {
-        "pdf" => Command::new("/usr/bin/osascript").args(["-l", "JavaScript", "-e", PDF]).arg(path).output(),
-        "doc" | "docx" | "rtf" | "odt" => Command::new("/usr/bin/textutil").args(["-convert", "txt", "-stdout"]).arg(path).output(),
-        _ => return std::fs::read_to_string(path).with_context(|| format!("No se pudo leer {} como texto", path.display())),
+        "pdf" if MAC => Command::new("/usr/bin/osascript").args(["-l", "JavaScript", "-e", PDF]).arg(path).output(),
+        "pdf" => Command::new("pdftotext").args(["-enc", "UTF-8"]).arg(path).arg("-").output(),
+        "doc" | "docx" | "rtf" | "odt" if MAC => Command::new("/usr/bin/textutil").args(["-convert", "txt", "-stdout"]).arg(path).output(),
+        _ => return std::fs::read_to_string(path).with_context(unread),
     };
-    let text = String::from_utf8_lossy(&out?.stdout).trim().to_string();
+    let text = String::from_utf8_lossy(&out.with_context(unread)?.stdout).trim().to_string();
     if text.is_empty() {
         bail!("No se encontró texto en {}. Puede ser un escaneo", path.display());
     }

@@ -5,8 +5,8 @@ editor. The earlier ones are under the clock, or with `/resume`. You can rename,
 duplicate, archive and delete them, and search what was said inside. Those you don't use
 for 14 days are archived (`archiveAfterDays`; 0 turns it off).
 
-They are kept in `~/Library/Application Support/Kravn Code/chats/<project>/`, outside the
-project. **That folder depends on the project's path:** if you move the project, its
+They are kept in `chats/<project>/`, inside Kravn's folder (see [systems.md](systems.md)), outside
+the project. **That folder depends on the project's path:** if you move the project, its
 conversations stop appearing in the list. They are not deleted.
 
 ## Importing from Claude Code or Codex

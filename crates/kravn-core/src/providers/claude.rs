@@ -134,6 +134,7 @@ impl Claude {
             .args(["--include-partial-messages", "--permission-prompt-tool", "stdio", "--model", &turn.model])
             .args(["--permission-mode", permission_mode(turn.mode)])
             .current_dir(&turn.cwd);
+        let mut files = vec![];
         let mut blocked: Vec<String> = vec![];
         let ours = turn.context.mcp.iter().any(|s| s.name == host::SERVER);
         if ours {
@@ -145,7 +146,7 @@ impl Claude {
             cmd.args(["--disallowedTools", &blocked.join(",")]);
         }
         if let Some(agents) = &turn.context.agents.native {
-            cmd.args(["--agents", agents]);
+            pass(&mut cmd, &mut files, "--agents", agents)?;
         }
         if let Some(tools) = &turn.tools {
             cmd.args(["--tools", &tools.join(",")]);
@@ -177,14 +178,14 @@ impl Claude {
             settings["autoMemoryDirectory"] = json!(dir);
         }
         if !turn.context.text.is_empty() {
-            cmd.args(["--append-system-prompt", &turn.context.text]);
+            pass(&mut cmd, &mut files, if cfg!(windows) { "--append-system-prompt-file" } else { "--append-system-prompt" }, &turn.context.text)?;
         }
-        let mcp = crate::mcp::for_claude(&turn.context.mcp)?;
-        if let Some(file) = &mcp {
+        if let Some(file) = crate::mcp::for_claude(&turn.context.mcp)? {
             cmd.arg("--mcp-config").arg(file.path());
+            files.push(file);
         }
         if settings != json!({}) {
-            cmd.args(["--settings", &settings.to_string()]);
+            pass(&mut cmd, &mut files, "--settings", &settings.to_string())?;
         }
         clean_env(&mut cmd);
         let (proc, rx) = JsonProcess::spawn(cmd)?;
@@ -207,7 +208,7 @@ impl Claude {
             waiting: false,
             stopped: false,
         }));
-        tokio::spawn(read_loop(rx, proc.sender(), shared.clone(), self.session.clone(), self.events.clone(), mcp));
+        tokio::spawn(read_loop(rx, proc.sender(), shared.clone(), self.session.clone(), self.events.clone(), files));
         Ok(Conn { proc, shared, config: config(turn) })
     }
 
@@ -345,13 +346,26 @@ fn permission_mode(mode: Mode) -> &'static str {
     }
 }
 
+/// Un argumento que puede ser largo. En Windows va en un archivo: ahí toda la línea no puede pasar de 32.000 letras.
+fn pass(cmd: &mut Command, files: &mut Vec<tempfile::NamedTempFile>, name: &str, value: &str) -> Result<()> {
+    if cfg!(windows) {
+        let file = tempfile::Builder::new().prefix("kravn-").suffix(if value.starts_with('{') { ".json" } else { ".md" }).tempfile()?;
+        std::fs::write(file.path(), value)?;
+        cmd.arg(name).arg(file.path());
+        files.push(file);
+    } else {
+        cmd.args([name, value]);
+    }
+    Ok(())
+}
+
 async fn read_loop(
     mut rx: mpsc::UnboundedReceiver<Value>,
     tx: mpsc::UnboundedSender<Value>,
     shared: Arc<Mutex<Shared>>,
     session: Arc<Mutex<Option<String>>>,
     events: Events,
-    mut mcp: Option<tempfile::NamedTempFile>,
+    mut files: Vec<tempfile::NamedTempFile>,
 ) {
     loop {
         let settled = { let s = shared.lock().unwrap(); s.waiting && s.helpers.is_empty() };
@@ -371,7 +385,7 @@ async fn read_loop(
             }
         };
         // El programa ya leyó su configuración. Puede tener claves: se borra enseguida.
-        drop(mcp.take());
+        files.clear();
         if let Some(id) = v["session_id"].as_str() {
             *session.lock().unwrap() = Some(id.into());
         }

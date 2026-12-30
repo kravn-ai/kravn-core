@@ -4,10 +4,8 @@
 //! carpeta de datos de Kravn, con el socket privado que ya usa para los agentes.
 
 use std::collections::BTreeMap;
-use std::fs::{DirBuilder, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::os::unix::net::UnixStream as Probe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::Mutex;
@@ -18,7 +16,8 @@ use kravn_protocol::{Mode, ProviderId};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
+
+use crate::os;
 
 pub const LIST: &str = "ListAgents";
 pub const SEND: &str = "SendMessage";
@@ -203,10 +202,10 @@ impl Drop for Peer {
 }
 
 fn write(path: &Path, card: &Card) -> Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(path.parent().context("sin carpeta")?)?;
+    os::private_dir(path.parent().context("sin carpeta")?)?;
     // Se reemplaza de una vez: otra ventana nunca lee una ficha a medias.
     let part = path.with_extension("part");
-    let mut f = OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&part)?;
+    let mut f = os::private(OpenOptions::new().create(true).write(true).truncate(true)).open(&part)?;
     f.write_all(serde_json::to_string(card)?.as_bytes())?;
     std::fs::rename(part, path)?;
     Ok(())
@@ -242,7 +241,7 @@ pub fn others(data: &Path, root: &Path, me: &str) -> Vec<Card> {
             continue;
         }
         // Un cierre brusco deja la ficha pero nadie atiende el socket.
-        if Probe::connect(&card.socket).is_err() {
+        if !os::answers(&card.socket) {
             let _ = std::fs::remove_file(&path);
             continue;
         }
@@ -277,12 +276,12 @@ pub async fn deliver(to: &Card, message: &Message) -> Result<String> {
 /// La ficha de una conversación que está abierta en algún núcleo.
 pub fn live(data: &Path, chat: &str) -> Option<Card> {
     let text = std::fs::read_to_string(folder(data).join(format!("{chat}.json"))).ok()?;
-    serde_json::from_str::<Card>(&text).ok().filter(|c| Probe::connect(&c.socket).is_ok())
+    serde_json::from_str::<Card>(&text).ok().filter(|c| os::answers(&c.socket))
 }
 
 pub async fn call(to: &Card, method: &str, params: &Value) -> Result<String> {
     let work = async {
-        let (read, mut write) = UnixStream::connect(&to.socket).await?.into_split();
+        let (read, mut write) = os::Stream::connect(&to.socket).await?.into_split();
         write.write_all(format!("{}\n", json!({"id": 1, "method": method, "params": params})).as_bytes()).await?;
         let line = BufReader::new(read).lines().next_line().await?.context("sin respuesta")?;
         anyhow::Ok(serde_json::from_str::<Value>(&line)?["result"].as_str().unwrap_or_default().to_string())
@@ -362,12 +361,11 @@ mod tests {
         Card { chat: chat.into(), name: name.into(), provider: ProviderId::Codex, model: "m".into(), root: "/r".into(), socket: socket.into(), started: now(), busy: false, task: "x".into(), session: None, files: BTreeMap::new() }
     }
 
-    #[test]
-    fn only_open_sessions_of_the_project_are_listed() {
-        use std::os::unix::fs::PermissionsExt;
+    #[tokio::test]
+    async fn only_open_sessions_of_the_project_are_listed() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("s");
-        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let _listener = os::Listener::bind(&socket).unwrap();
         let peers: Vec<Peer> = (0..4).map(|_| Peer::default()).collect();
         peers[0].open(dir.path(), card("yo", "yo", &socket));
         peers[1].open(dir.path(), card("a", "Rutas", &socket));
@@ -377,7 +375,8 @@ mod tests {
         let all = others(dir.path(), Path::new("/r"), "yo");
         assert_eq!(all.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Rutas"]);
         assert!(!dir.path().join("live/c.json").exists());
-        assert_eq!(dir.path().join("live/a.json").metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&dir.path().join("live/a.json").metadata().unwrap().permissions()) & 0o777, 0o600);
         let text = describe(&card("yo", "yo", &socket), &all, &[Outside { id: String::new(), name: "terminal".into(), busy: true }]);
         assert!(text.contains("Rutas [") && text.contains("src/a.rs") && text.contains("terminal  ·  trabajando"), "{text}");
         assert_eq!(clashes(&all, &["src/a.rs".into(), "b".into()]).len(), 1);

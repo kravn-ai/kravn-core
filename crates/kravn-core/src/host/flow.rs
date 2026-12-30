@@ -445,8 +445,10 @@ mod tests {
     const FAKE: &str = r#"
 import json, os, re, sys, time
 home = os.path.dirname(os.path.abspath(sys.argv[0]))
+os.makedirs(home + "/log", exist_ok=True)
 def note(t):
-    with open(home + "/log", "a") as f: f.write(t + "\n")
+    # Uno por archivo: varios programas a la vez en el mismo archivo se pisan en Windows.
+    with open(home + f"/log/{time.perf_counter_ns():020}-{os.getpid()}", "w") as f: f.write(t)
 def out(o): print(json.dumps(o), flush=True)
 def sample(s, key=""):
     if "enum" in s: return s["enum"][0]
@@ -487,11 +489,8 @@ for line in sys.stdin:
     }
 
     fn place(mode: Mode) -> Place {
-        use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().unwrap();
-        let bin = home.path().join("claude");
-        std::fs::write(&bin, format!("#!/usr/bin/env -S python3 -I\n{FAKE}")).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::support::program(home.path(), "claude", FAKE);
         let cwd = home.path().join("p");
         std::fs::create_dir_all(&cwd).unwrap();
         let path = std::env::split_paths(&std::env::var_os("PATH").unwrap()).collect::<Vec<_>>();
@@ -512,7 +511,9 @@ for line in sys.stdin:
         }
 
         fn log(&self) -> String {
-            std::fs::read_to_string(self.home.path().join("log")).unwrap_or_default()
+            let mut all: Vec<_> = std::fs::read_dir(self.home.path().join("log")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+            all.sort();
+            all.iter().map(|p| std::fs::read_to_string(p).unwrap() + "\n").collect()
         }
 
         async fn until<T>(&mut self, f: impl Fn(Event) -> Option<T>) -> T {
@@ -625,7 +626,9 @@ for line in sys.stdin:
         let (local, claude) = (parent(ProviderId::Ollama), parent(ProviderId::Claude));
         let get = |p: &Parent, o: Value| agent_for(home.path(), p, &o, "l").unwrap();
         let theirs = get(&local, json!({"agentType": "seg:lector", "effort": "low"}));
-        assert_eq!((theirs.model.clone(), theirs.prompt.as_str(), theirs.read_only()), (Model::Inherit, format!("Leé {}/x", plugin.display()).as_str(), true));
+        // Con el separador de cada sistema.
+        let plugin_file = format!("Leé {}/x", home.path().join(".claude/plugins").join("synced").join("c").join("seg").display());
+        assert_eq!((theirs.model.clone(), theirs.prompt.as_str(), theirs.read_only()), (Model::Inherit, plugin_file.as_str(), true));
         let sonnet = Model::Named(ProviderId::Claude, "sonnet".into());
         assert_eq!(get(&claude, json!({"agentType": "seg:lector"})).model, sonnet);
         assert_eq!(get(&local, json!({"model": "opus"})).model, Model::Inherit);
@@ -647,6 +650,7 @@ for line in sys.stdin:
     /// `SCAN_PLUGIN=<carpeta del complemento> cargo test real_scan -- --ignored`
     #[tokio::test]
     #[ignore]
+    #[cfg(unix)]
     async fn real_scan() {
         let plugin = std::path::PathBuf::from(std::env::var("SCAN_PLUGIN").unwrap());
         let p = place(Mode::Bypass);

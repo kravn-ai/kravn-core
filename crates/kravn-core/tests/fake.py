@@ -1,10 +1,13 @@
 """Programa simulado. argv[1]: 'codex' o 'claude'. Registra lo recibido en $FAKE_LOG."""
 import json, os, sys, time
-log = open(os.environ["FAKE_LOG"], "a")
 def out(o): print(json.dumps(o), flush=True)
-def note(o): log.write(json.dumps(o) + "\n"); log.flush()
+def note(o):
+    # Sin dejarlo abierto: en Windows, la prueba no lo podría borrar.
+    with open(os.environ["FAKE_LOG"], "a") as log: log.write(json.dumps(o) + "\n")
 kind = sys.argv[1]
-note({"start": sys.argv[2:], "cwd": os.getcwd()})
+# En Windows, los argumentos largos llegan en un archivo.
+FILES = ("--append-system-prompt-file", "--settings", "--agents")
+note({"start": [open(a).read() if b in FILES and os.path.isfile(a) else a for b, a in zip(sys.argv[1:], sys.argv[2:])], "cwd": os.getcwd()})
 if sys.argv[2:4] == ["auth", "login"]:
     import time
     print("If the browser didn't open, visit: https://claude.ai/oauth/" + str(os.getpid()), flush=True)
@@ -18,7 +21,7 @@ for line in sys.stdin:
         m, i = d.get("method"), d.get("id")
         if m == "initialize": out({"id": i, "result": {}})
         elif m in ("thread/start", "thread/resume"): out({"id": i, "result": {"thread": {"id": "t1"}}})
-        elif m == "hooks/list": out({"id": i, "error": {"message": "no existe"}})
+        elif m in ("hooks/list", "windowsSandbox/readiness"): out({"id": i, "error": {"message": "no existe"}})
         elif m == "turn/start":
             text = d["params"]["input"][0]["text"]
             out({"id": i, "result": {"turn": {"id": "u1"}}})

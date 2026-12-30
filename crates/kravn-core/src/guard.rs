@@ -8,7 +8,8 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
+
+use crate::os;
 
 /// Conversación a la que se le pregunta y proyecto del que salen las reglas.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,6 +24,8 @@ pub const PROJECT: &str = "KRAVN_PROJECT";
 pub const CONFIRM: &str = "kravn/confirm";
 /// Pregunta si el usuario acaba de confirmar esto mismo.
 pub const CONFIRMED: &str = "kravn/confirmed";
+
+const WINDOWS: bool = cfg!(windows);
 
 /// Nombre en Claude y clave con la que Codex identifica cada momento.
 const EVENTS: [(&str, &str); 8] = [
@@ -166,7 +169,7 @@ fn verdict(s: &Settings, calls: &[Call], cwd: &Path, home: &Path) -> Verdict {
         // Un comando compuesto se permite solo si cada parte está permitida.
         let parts = match (c.tool.as_str(), c.input["command"].as_str()) {
             ("Bash", Some(t)) if t.contains(['>', '<', '`']) || t.contains("$(") => return false,
-            ("Bash", Some(t)) => split(t).into_iter().map(|p| Call { tool: c.tool.clone(), input: json!({"command": p}) }).collect(),
+            ("Bash", Some(t)) => split(t, WINDOWS).into_iter().map(|p| Call { tool: c.tool.clone(), input: json!({"command": p}) }).collect(),
             _ => vec![c.clone()],
         };
         !parts.is_empty() && parts.iter().all(|p| s.allow.iter().any(|r| matches(r, p, cwd, home, true)))
@@ -176,14 +179,14 @@ fn verdict(s: &Settings, calls: &[Call], cwd: &Path, home: &Path) -> Verdict {
 
 /// `true` si una regla del usuario pide confirmar o prohíbe la acción, o si no se pueden leer sus reglas.
 pub fn restricted(project: &Path, cwd: &Path, tool: &str, input: &Value) -> bool {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let home = os::home();
     Settings::load(&home, project).map_or(true, |s| matches!(verdict(&s, &calls(tool, input), cwd, &home), Verdict::Ask(_) | Verdict::Deny(_)))
 }
 
 /// La terminal está prohibida por completo: GPT y los modelos locales no tienen con qué abrir un archivo.
 pub fn sealed(project: &Path) -> bool {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    Settings::load(&home, project).is_ok_and(|s| s.deny.iter().any(|r| r == "Bash"))
+    let home = os::home();
+    Settings::load(&home, project).is_ok_and(|s| s.deny.iter().any(|r| r == "Bash" || WINDOWS && r == "PowerShell"))
 }
 
 /// `exact`: para permitir. Al prohibir se mira también adentro de comandos compuestos y qué archivos nombran.
@@ -196,14 +199,17 @@ fn matches(rule: &str, call: &Call, cwd: &Path, home: &Path, exact: bool) -> boo
     let spec = spec.filter(|s| !s.is_empty() && *s != "*");
     if call.tool == "Bash" {
         let text = call.input["command"].as_str().unwrap_or_default();
+        // En Windows, la terminal de GPT es PowerShell: valen las reglas de las dos.
+        let tool = if WINDOWS && tool == "PowerShell" { "Bash" } else { tool };
         return match (tool, spec) {
             ("Bash", None) => true,
             ("Bash", Some(spec)) if exact => fits(spec, text.trim()),
-            ("Bash", Some(spec)) => split(text).iter().any(|p| fits(spec, p) || fits(spec, bare(p))),
+            ("Bash", Some(spec)) => split(text, WINDOWS).iter().any(|p| [p, bare(p)].iter().any(|p| fits(spec, p) || WINDOWS && fits(&canonical(spec), &canonical(p)))),
             // `cat .env` lee el archivo aunque no use la herramienta de leer.
             ("Read" | "Edit" | "Write", Some(spec)) if !exact => {
-                let words = text.split(|c: char| c.is_whitespace() || "<>=;|&()`'\"".contains(c)).filter(|w| !w.is_empty() && !w.starts_with('-'));
-                words.into_iter().any(|w| covers(spec, w, cwd, home))
+                let words = text.split(|c: char| c.is_whitespace() || "<>=;|&()`'\"".contains(c)).filter(|w| !w.is_empty());
+                // `-Path:.env`, como lo admite PowerShell.
+                words.filter_map(|w| if w.starts_with('-') { w.split_once(':').map(|(_, w)| w) } else { Some(w) }).any(|w| covers(spec, w, cwd, home))
             }
             _ => false,
         };
@@ -251,8 +257,43 @@ fn bare(mut command: &str) -> &str {
     command
 }
 
+/// Un comando de PowerShell con su nombre completo y en minúsculas: `RM x`, `del x` y `Remove-Item x` son lo mismo.
+/// Solo para prohibir o preguntar.
+fn canonical(command: &str) -> String {
+    let command = command.trim_start_matches(['\'', '"']).to_lowercase();
+    let end = command.find(|c: char| c.is_whitespace() || "'\"*".contains(c)).unwrap_or(command.len()).min(command.find(":*").unwrap_or(command.len()));
+    let (word, rest) = command.split_at(end);
+    let word = word.rsplit(['/', '\\']).next().unwrap_or(word);
+    let word = [".exe", ".cmd", ".bat"].iter().find_map(|e| word.strip_suffix(e)).unwrap_or(word);
+    let word = match word {
+        "rm" | "del" | "erase" | "rd" | "ri" | "rmdir" => "remove-item",
+        "cp" | "copy" | "cpi" => "copy-item",
+        "mv" | "move" | "mi" => "move-item",
+        "cat" | "type" | "gc" => "get-content",
+        "ls" | "dir" | "gci" => "get-childitem",
+        "curl" | "wget" | "iwr" => "invoke-webrequest",
+        "irm" => "invoke-restmethod",
+        "iex" => "invoke-expression",
+        "kill" | "spps" => "stop-process",
+        "start" | "saps" => "start-process",
+        w => w,
+    };
+    format!("{word}{}", rest.trim_start_matches(['\'', '"']))
+}
+
 /// Cada comando de una línea compuesta. Lo que está entre comillas no separa, salvo `$(…)`.
-fn split(text: &str) -> Vec<String> {
+/// `windows`: `\` puede ser parte de una ruta o proteger lo que sigue. Van las partes de las dos lecturas: para permitir
+/// tienen que estar todas permitidas, y para prohibir alcanza con una.
+fn split(text: &str, windows: bool) -> Vec<String> {
+    if !windows {
+        return pieces(text, true);
+    }
+    // PowerShell toma las comillas de imprenta como las comunes.
+    let text = text.replace(['“', '”', '„'], "\"").replace(['‘', '’', '‚', '‛'], "'");
+    [pieces(&text, true), pieces(&text, false)].concat()
+}
+
+fn pieces(text: &str, escapes: bool) -> Vec<String> {
     let (mut all, mut now, mut quote, mut escaped) = (vec![], String::new(), None, false);
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -265,7 +306,7 @@ fn split(text: &str) -> Vec<String> {
         match (quote, c) {
             (Some('\''), '\'') | (Some('"'), '"') => quote = None,
             (Some('\''), _) => {}
-            (_, '\\') => escaped = true,
+            (_, '\\') if escapes => escaped = true,
             _ if inside => {
                 all.push(std::mem::take(&mut now));
                 if c == '$' {
@@ -289,6 +330,25 @@ fn split(text: &str) -> Vec<String> {
 
 /// Rutas como en `.gitignore`: `//` desde la raíz del disco, `~/` desde la carpeta personal y `/` desde el proyecto.
 fn covers(spec: &str, path: &str, cwd: &Path, home: &Path) -> bool {
+    if !WINDOWS {
+        return within(spec, path, cwd, home);
+    }
+    let folder = |p: &Path| PathBuf::from(posix(&p.to_string_lossy()));
+    // `C:\x` en una regla ya nombra el disco.
+    let disk = posix(spec) != spec.replace('\\', "/").to_lowercase();
+    within(&format!("{}{}", if disk { "/" } else { "" }, posix(spec)), &posix(path), &folder(cwd), &folder(home))
+}
+
+/// `C:\Users\Ana` → `/c/users/ana`, como escribe Claude Code las rutas de Windows en sus reglas. Ahí las mayúsculas dan igual.
+fn posix(path: &str) -> String {
+    let path = path.replace('\\', "/").to_lowercase();
+    match path.as_bytes() {
+        [d, b':', b'/', ..] if d.is_ascii_alphabetic() => format!("/{}{}", *d as char, &path[2..]),
+        _ => path,
+    }
+}
+
+fn within(spec: &str, path: &str, cwd: &Path, home: &Path) -> bool {
     let full = match path.strip_prefix("~/") {
         Some(p) => home.join(p),
         None => cwd.join(path),
@@ -356,7 +416,7 @@ async fn run_hooks(s: &Settings, event: &str, input: &Value, calls: &[Call], cwd
                     }
                 }
                 let seconds = hook["timeout"].as_u64().unwrap_or(60);
-                let run = one(command, &given, cwd, project, hook["async"] == true);
+                let run = one(os::shell(command, hook["shell"] == "powershell"), &given, cwd, project, hook["async"] == true);
                 if let Ok(Ok(Some((code, stdout, stderr)))) = tokio::time::timeout(Duration::from_secs(seconds), run).await {
                     out.take(event, code, &stdout, &stderr);
                 }
@@ -366,9 +426,9 @@ async fn run_hooks(s: &Settings, event: &str, input: &Value, calls: &[Call], cwd
     out
 }
 
-async fn one(command: &str, input: &Value, cwd: &Path, project: &Path, background: bool) -> Result<Option<(i32, String, String)>> {
-    let mut c = tokio::process::Command::new("/bin/sh");
-    c.args(["-c", command]).current_dir(cwd).env("CLAUDE_PROJECT_DIR", project).env_remove(SOCKET).env_remove(PROJECT);
+async fn one(command: std::process::Command, input: &Value, cwd: &Path, project: &Path, background: bool) -> Result<Option<(i32, String, String)>> {
+    let mut c = tokio::process::Command::from(command);
+    c.current_dir(cwd).env("CLAUDE_PROJECT_DIR", project).env_remove(SOCKET).env_remove(PROJECT);
     c.stdin(Stdio::piped()).kill_on_drop(!background);
     if background {
         c.stdout(Stdio::null()).stderr(Stdio::null());
@@ -435,7 +495,7 @@ fn describe(calls: &[Call]) -> String {
 }
 
 async fn core(socket: &Path, method: &str, params: Value) -> Result<bool> {
-    let (read, mut write) = UnixStream::connect(socket).await?.into_split();
+    let (read, mut write) = os::Stream::connect(socket).await?.into_split();
     write.write_all(format!("{}\n", json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})).as_bytes()).await?;
     let mut lines = BufReader::new(read).lines();
     while let Some(line) = lines.next_line().await? {
@@ -527,12 +587,12 @@ pub async fn terminal(command: &str, cwd: &Path, home: &Path, project: &Path, so
 /// `kravn-core hook`: lo llama Codex.
 pub async fn main() -> i32 {
     let mut text = String::new();
-    let (Some(socket), Some(project), Some(home)) = (std::env::var_os(SOCKET), std::env::var_os(PROJECT), std::env::var_os("HOME")) else { return 0 };
+    let (Some(socket), Some(project)) = (std::env::var_os(SOCKET), std::env::var_os(PROJECT)) else { return 0 };
     if tokio::io::stdin().read_to_string(&mut text).await.is_err() {
         return 1;
     }
     let input: Value = serde_json::from_str(&text).unwrap_or_default();
-    match decide(&input, home.as_ref(), project.as_ref(), socket.as_ref()).await {
+    match decide(&input, &os::home(), project.as_ref(), socket.as_ref()).await {
         Ok(Some(v)) => println!("{v}"),
         Ok(None) => {}
         Err(e) => {
@@ -594,6 +654,39 @@ mod tests {
     }
 
     #[test]
+    fn windows_paths_and_commands_have_many_spellings() {
+        for (path, expected) in [(r"C:\Users\Ana\.env", "/c/users/ana/.env"), ("c:/x", "/c/x"), (r"sub\.env", "sub/.env"), ("/c/x", "/c/x"), ("a:b", "a:b")] {
+            assert_eq!(posix(path), expected);
+        }
+        for (command, expected) in [("RM -r x", "remove-item -r x"), ("'C:\\Git\\git.exe' push", "git push"), ("del:*", "remove-item:*"), ("npm run a", "npm run a")] {
+            assert_eq!(canonical(command), expected);
+        }
+        // Con `\` como parte de la ruta, la comilla cierra y lo que sigue es otro comando.
+        assert!(split(r#"ls "C:\a\"; rm x"#, true).contains(&"rm x".to_string()));
+        assert!(split("echo “a”; rm x", true).contains(&"rm x".to_string()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rules_hold_on_windows() {
+        let s = rules(&["Bash(npm run test:*)", "PowerShell(git status)"], &[], &["Bash(rm:*)", "Read(.env)", "Read(~/.ssh/**)", "Read(//c/secreto/**)", r"Read(D:\privado\**)"]);
+        for (command, expected) in [
+            ("npm run test", "sí"),
+            ("git status", "sí"),
+            ("npm run test; Remove-Item x", "no"),
+            ("Get-ChildItem | del", "no"),
+            (r"Get-Content .\.ENV", "no"),
+            (r"Get-Content -Path:.env", "no"),
+            (r"type C:\Users\Ana\.ssh\id", "no"),
+            (r"type C:\Secreto\a\b.txt", "no"),
+            (r"type d:/privado/x", "no"),
+            (r"type C:\otro\b.txt", "-"),
+        ] {
+            assert_eq!(match verdict(&s, &bash(command), Path::new(r"C:\Users\ana\p"), Path::new(r"C:\Users\ana")) { Verdict::Deny(_) => "no", Verdict::Allow => "sí", _ => "-" }, expected, "{command}");
+        }
+    }
+
+    #[test]
     fn a_patch_is_checked_file_by_file() {
         let patch = "*** Begin Patch\n*** Update File: src/a.rs\n@@\n x\n-y\n+z\n*** Add File: config/b.json\n+{}\n*** End Patch";
         let c = calls("apply_patch", &json!({"command": patch}));
@@ -630,7 +723,7 @@ mod tests {
         let r = run(json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}})).await.unwrap();
         assert_eq!(r["hookSpecificOutput"]["updatedInput"]["command"], "ls -a");
         let r = run(json!({"hook_event_name": "UserPromptSubmit", "prompt": "x"})).await.unwrap();
-        assert!(r["hookSpecificOutput"]["additionalContext"].as_str().unwrap().starts_with("rama de /"));
+        assert!(r["hookSpecificOutput"]["additionalContext"].as_str().unwrap().starts_with("rama de "));
 
         let s = Settings::load(home.path(), p.path()).unwrap();
         assert_eq!(s.events().iter().map(|e| e.0).collect::<Vec<_>>(), ["PreToolUse", "UserPromptSubmit"]);

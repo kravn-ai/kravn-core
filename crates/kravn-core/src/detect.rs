@@ -9,6 +9,8 @@ use kravn_protocol::{Account, Command, ModelInfo, ProviderId, ProviderStatus};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+use crate::os;
+
 const LIMIT: Duration = Duration::from_secs(5);
 /// Los programas cargan plugins y skills al iniciar.
 const PROGRAM_LIMIT: Duration = Duration::from_secs(30);
@@ -24,36 +26,55 @@ impl Env {
     pub fn from_system() -> Self {
         let path = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
         Env {
-            home: std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default(),
+            home: os::home(),
             path,
-            ollama_url: "http://127.0.0.1:11434".into(),
+            // Las pruebas del paquete ponen uno simulado.
+            ollama_url: std::env::var("KRAVN_OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into()),
         }
     }
 
     /// Donde Kravn guarda lo suyo.
     pub fn data(&self) -> PathBuf {
-        self.home.join("Library/Application Support/Kravn Code")
+        self.home.join(os::DATA)
     }
 
-    /// VS Code abierto desde el Dock no hereda el PATH de la terminal,
+    /// El editor abierto desde el escritorio no hereda el PATH de la terminal,
     /// por eso se agregan las ubicaciones habituales.
     pub fn find(&self, name: &str) -> Option<PathBuf> {
         let mut dirs = self.path.clone();
         dirs.push(self.home.join(".local/bin"));
-        dirs.push("/opt/homebrew/bin".into());
-        dirs.push("/usr/local/bin".into());
-        dirs.extend(newest_first(&self.home.join(".local/share/mise/installs/node"), "").into_iter().map(|d| d.join("bin")));
-        dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
+        if cfg!(windows) {
+            dirs.push(self.home.join("AppData/Roaming/npm"));
+            dirs.push(self.home.join("AppData/Local/Microsoft/WinGet/Links"));
+        } else {
+            dirs.push("/opt/homebrew/bin".into());
+            dirs.push("/usr/local/bin".into());
+            dirs.extend(newest_first(&self.home.join(".local/share/mise/installs/node"), "").into_iter().map(|d| d.join("bin")));
+        }
+        dirs.into_iter().flat_map(|d| os::PROGRAM.iter().map(move |end| d.join(format!("{name}{end}")))).find(|p| p.is_file()).map(|p| native(&p).unwrap_or(p))
     }
 
     fn extensions(&self, prefix: &str) -> Vec<PathBuf> {
-        let mut all: Vec<PathBuf> = [".vscode/extensions", ".rscode/extensions"]
+        let mut all: Vec<PathBuf> = [".vscode/extensions", ".rscode/extensions", ".vscode-server/extensions"]
             .iter()
             .flat_map(|d| newest_first(&self.home.join(d), prefix))
             .collect();
         all.sort_by_key(|p| std::cmp::Reverse(version(p, prefix)));
         all
     }
+}
+
+/// npm deja en Windows un `.cmd` que abre el programa verdadero, y a un `.cmd` no se le puede pasar cualquier texto.
+fn native(shim: &Path) -> Option<PathBuf> {
+    let modules = shim.with_extension("cmd").is_file().then(|| shim.parent())??.join("node_modules");
+    let (npm, target) = if cfg!(target_arch = "aarch64") { ("arm64", "aarch64") } else { ("x64", "x86_64") };
+    let codex = format!("@openai/codex-win32-{npm}/vendor/{target}-pc-windows-msvc/bin/codex.exe");
+    let all = match shim.file_stem()?.to_str()? {
+        "claude" => vec![modules.join("@anthropic-ai/claude-code/bin/claude.exe")],
+        "codex" => vec![modules.join("@openai/codex/node_modules").join(&codex), modules.join(&codex)],
+        _ => vec![],
+    };
+    all.into_iter().find(|p| p.is_file())
 }
 
 fn version(path: &Path, prefix: &str) -> Vec<u64> {
@@ -84,7 +105,7 @@ pub fn find_claude(env: &Env) -> Option<PathBuf> {
     }
 }
 
-const CLAUDE_BIN: &str = "resources/native-binary/claude";
+const CLAUDE_BIN: &str = if cfg!(windows) { "resources/native-binary/claude.exe" } else { "resources/native-binary/claude" };
 
 fn program_version(bin: &Path) -> Vec<u64> {
     let out = std::process::Command::new(bin).arg("--version").stdin(Stdio::null()).output();
@@ -92,9 +113,15 @@ fn program_version(bin: &Path) -> Vec<u64> {
     text.split_whitespace().next().unwrap_or("").split('.').map(|n| n.parse().unwrap_or(0)).collect()
 }
 
+/// Dentro de la extensión de OpenAI, que usa los mismos nombres de sistema que Rust.
+fn codex_bin() -> String {
+    use std::env::consts::{ARCH, EXE_SUFFIX, OS};
+    format!("bin/{OS}-{ARCH}/codex{EXE_SUFFIX}")
+}
+
 pub fn find_codex(env: &Env) -> Option<PathBuf> {
     env.find("codex").or_else(|| {
-        env.extensions("openai.chatgpt-").into_iter().map(|d| d.join("bin/macos-aarch64/codex")).find(|p| p.is_file())
+        env.extensions("openai.chatgpt-").into_iter().map(|d| d.join(codex_bin())).find(|p| p.is_file())
     })
 }
 
@@ -385,10 +412,23 @@ mod tests {
     fn finds_codex_inside_newest_extension() {
         let home = tempfile::tempdir().unwrap();
         for v in ["26.9.0", "26.12.0"] {
-            touch(home.path().join(format!(".vscode/extensions/openai.chatgpt-{v}-darwin-arm64/bin/macos-aarch64/codex")));
+            touch(home.path().join(format!(".vscode/extensions/openai.chatgpt-{v}-x-y")).join(codex_bin()));
         }
+        assert!(find_codex(&env(home.path())).is_some_and(|p| p.to_string_lossy().contains("26.12.0")));
         let found = env(home.path()).extensions("openai.chatgpt-");
         assert!(found[0].to_string_lossy().contains("26.12.0"), "{found:?}");
+    }
+
+    #[test]
+    fn the_real_program_is_used_instead_of_the_npm_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("claude.cmd");
+        touch(shim.clone());
+        assert_eq!(native(&shim), None);
+        let real = dir.path().join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+        touch(real.clone());
+        assert_eq!(native(&shim), Some(real));
+        assert_eq!(native(&dir.path().join("codex.cmd")), None);
     }
 
     /// Contesta cada conexión con la respuesta que toca, en orden.
@@ -421,7 +461,7 @@ mod tests {
     #[tokio::test]
     async fn ollama_down_keeps_others() {
         let home = tempfile::tempdir().unwrap();
-        touch(home.path().join("bin/claude"));
+        touch(home.path().join("bin").join(crate::support::exe("claude")));
         let mut e = env(home.path());
         e.path = vec![home.path().join("bin")];
         let o = ollama(&e, Path::new("/no/existe"), home.path(), home.path()).await;
@@ -462,12 +502,9 @@ mod tests {
 
     #[test]
     fn newest_claude_wins() {
-        use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().unwrap();
-        let bin = home.path().join("bin/claude");
-        touch(bin.clone());
-        std::fs::write(&bin, "#!/bin/sh\necho '2.1.351 (Claude Code)'\n").unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir(home.path().join("bin")).unwrap();
+        let bin = crate::support::program(&home.path().join("bin"), "claude", "print('2.1.351 (Claude Code)')");
         let mut e = env(home.path());
         e.path = vec![home.path().join("bin")];
         touch(home.path().join(".vscode/extensions/anthropic.claude-code-2.1.99-darwin-arm64").join(CLAUDE_BIN));

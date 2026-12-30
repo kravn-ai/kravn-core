@@ -64,7 +64,7 @@ impl Attachment {
     pub fn label(&self) -> String {
         match self {
             Attachment::File { path, from, to, .. } => {
-                let name = path.rsplit('/').next().unwrap_or(path);
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
                 if let (Some(f), Some(t)) = (from, to) { format!("{name}:{f}-{t}") } else { name.into() }
             }
             Attachment::Image { name, .. } => name.clone(),

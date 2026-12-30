@@ -168,7 +168,7 @@ impl Agent {
 
     /// Claude Code ya lo tiene igual en `.claude/agents`: lo usa con todos sus campos.
     fn untouched(&self) -> bool {
-        let own = self.path.to_string_lossy();
+        let own = crate::os::slashes(&self.path);
         if own.contains("/.claude/agents/") {
             return true;
         }

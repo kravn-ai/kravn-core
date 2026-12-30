@@ -500,5 +500,6 @@
  "Más tarde": "나중에",
  "No se pudo instalar la versión {} de Kravn. Probá más tarde.": "Kravn {}을(를) 설치하지 못했습니다. 나중에 다시 시도하세요.",
  "Abriendo el navegador…": "브라우저를 여는 중…",
- "No se pudo abrir la página para iniciar sesión": "로그인 페이지를 열 수 없습니다"
+ "No se pudo abrir la página para iniciar sesión": "로그인 페이지를 열 수 없습니다",
+ "Aviso: el sistema no deja aislar los comandos de GPT y los modelos locales, y algunos van a fallar. Instalá `bubblewrap` y, en Ubuntu, su perfil de AppArmor.": "알림: 시스템이 GPT와 로컬 모델의 명령 격리를 허용하지 않아 일부 명령이 실패합니다. `bubblewrap`을 설치하고, Ubuntu에서는 AppArmor 프로필도 설치하세요."
 }

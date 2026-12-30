@@ -98,7 +98,7 @@ fn read(path: &Path, native: bool, limit: &Path, depth: usize, out: &mut Vec<Rul
 fn imports(body: &str, from: &Path, limit: &Path) -> Vec<PathBuf> {
     let mut code = false;
     let mut found = vec![];
-    let Ok(limit) = limit.canonicalize() else { return found };
+    let Ok(limit) = crate::os::real(limit) else { return found };
     for line in body.lines() {
         if line.trim_start().starts_with("```") {
             code = !code;
@@ -110,7 +110,7 @@ fn imports(body: &str, from: &Path, limit: &Path) -> Vec<PathBuf> {
             let word = word.trim_end_matches([',', ';', ')', ':']);
             let base = from.parent().unwrap_or(from);
             let target = [word, word.trim_end_matches('.')].iter().map(|w| base.join(w)).find(|p| p.is_file());
-            if let Some(path) = target.and_then(|p| p.canonicalize().ok()).filter(|p| p.starts_with(&limit)) {
+            if let Some(path) = target.and_then(|p| crate::os::real(&p).ok()).filter(|p| p.starts_with(&limit)) {
                 found.push(path);
             }
         }

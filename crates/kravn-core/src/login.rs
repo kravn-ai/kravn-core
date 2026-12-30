@@ -108,7 +108,7 @@ async fn ollama(env: &Env, tell: &impl Fn(SignInStep)) -> Result<()> {
         return Ok(());
     }
     let url = url.filter(|u| u.starts_with("https://")).ok_or_else(|| anyhow!("Esta versión de Ollama no permite iniciar sesión"))?;
-    let _ = tokio::process::Command::new("open").arg(&url).status().await;
+    let _ = crate::os::browse(&url).status().await;
     tell(SignInStep::Waiting { url: Some(url) });
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -153,11 +153,8 @@ mod tests {
     }
 
     async fn try_with(script: &str, code: Option<&str>) -> Vec<SignInStep> {
-        use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().unwrap();
-        let bin = home.path().join("claude");
-        std::fs::write(&bin, format!("#!/bin/sh\n{script}")).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::support::program(home.path(), "claude", &format!("import sys, time\n{script}"));
         let env = Env { home: home.path().into(), path: vec![home.path().into()], ollama_url: String::new() };
         let ((events, mut seen), (tx, codes)) = (unbounded_channel(), unbounded_channel());
         if let Some(c) = code {
@@ -173,9 +170,9 @@ mod tests {
 
     #[tokio::test]
     async fn the_official_program_gets_the_code_and_its_reason_is_shown() {
-        let ok = try_with("echo 'Visit https://a.b/c '; printf 'Paste code > '; read c; sleep 0.3; [ \"$c\" = 123 ] && [ \"$1 $2\" = 'auth login' ]", Some(" 123 ")).await;
+        let ok = try_with("print('Visit https://a.b/c ')\nprint('Paste code > ', end='', flush=True)\nc = input()\ntime.sleep(0.3)\nsys.exit(c != '123' or sys.argv[1:] != ['auth', 'login'])", Some(" 123 ")).await;
         assert_eq!(ok, [SignInStep::Waiting { url: None }, SignInStep::Waiting { url: Some("https://a.b/c".into()) }, SignInStep::Done]);
-        let bad = try_with("echo 'https://a.b '; echo 'Login failed: denied' >&2; exit 1", None).await;
+        let bad = try_with("print('https://a.b ', flush=True)\nsys.exit('Login failed: denied')", None).await;
         assert_eq!(bad.last(), Some(&SignInStep::Failed { message: "Login failed: denied".into() }));
     }
 }

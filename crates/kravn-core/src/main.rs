@@ -22,6 +22,14 @@ async fn main() -> anyhow::Result<()> {
             return kravn_computer::mcp::run(socket.as_ref());
         }
     }
+    if let [mode, dir, program, rest @ ..] = &args[..] {
+        if mode == "in" {
+            // Un programa en otra carpeta: en Windows no hay una terminal común que lo haga.
+            let program = program.to_str().and_then(|p| Env::from_system().find(p)).unwrap_or_else(|| program.into());
+            let done = std::process::Command::new(program).args(rest).current_dir(dir).status()?;
+            std::process::exit(done.code().unwrap_or(1));
+        }
+    }
     let env = Env::from_system();
     let data = env.data();
     match args.first().and_then(|a| a.to_str()) {
@@ -82,7 +90,7 @@ fn output() -> UnboundedSender<String> {
 async fn work(env: Env, data: PathBuf, mut from: UnboundedReceiver<String>, to: UnboundedSender<String>) -> anyhow::Result<()> {
     let engine = match std::env::var_os("KRAVN_ENGINE") {
         Some(p) => PathBuf::from(p),
-        None => std::env::current_exe()?.with_file_name("engine").join("bin/codex-app-server"),
+        None => std::env::current_exe()?.with_file_name("engine").join(format!("bin/codex-app-server{}", std::env::consts::EXE_SUFFIX)),
     };
     let (tx, mut rx) = unbounded_channel();
     tokio::spawn(async move {

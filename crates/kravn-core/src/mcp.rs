@@ -245,6 +245,11 @@ pub fn for_claude(servers: &[Server]) -> std::io::Result<Option<tempfile::NamedT
             let v = match &s.link {
                 Link::Program { command, args, env, cwd: None } => json!({"type": "stdio", "command": command, "args": args, "env": env}),
                 // Claude Code no tiene carpeta por servidor.
+                Link::Program { command, args, env, cwd: Some(cwd) } if cfg!(windows) => {
+                    let mut all = vec!["in", cwd, command];
+                    all.extend(args.iter().map(String::as_str));
+                    json!({"type": "stdio", "command": crate::place::program()?, "args": all, "env": env})
+                }
                 Link::Program { command, args, env, cwd: Some(cwd) } => {
                     let mut all = vec!["-c", "cd \"$0\" && exec \"$@\"", cwd, command];
                     all.extend(args.iter().map(String::as_str));
@@ -252,9 +257,9 @@ pub fn for_claude(servers: &[Server]) -> std::io::Result<Option<tempfile::NamedT
                 }
                 Link::Url { url, headers, sse } => json!({"type": if *sse { "sse" } else { "http" }, "url": url, "headers": headers}),
             };
-            (s.name.clone(), v)
+            Ok((s.name.clone(), v))
         })
-        .collect();
+        .collect::<std::io::Result<_>>()?;
     if servers.is_empty() {
         return Ok(None);
     }
@@ -329,8 +334,8 @@ mod tests {
         let file = for_claude(&claude).unwrap().unwrap();
         let v = read_json(file.path());
         assert_eq!(v["mcpServers"]["x"], json!({"type": "http", "url": "http://x", "headers": {"H": "v"}}));
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(file.path().metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&file.path().metadata().unwrap().permissions()) & 0o777, 0o600);
 
         let codex = collect(h, r, Reader::Codex);
         assert_eq!(sent(&codex), ["k", "repo", "local", "g-1"]);
@@ -357,7 +362,7 @@ mod tests {
     #[test]
     fn the_computer_needs_no_permission_here_because_the_app_asks() {
         let all = [computer(Path::new("/k"), Path::new("/d"), Path::new("/s"))];
-        assert_eq!(for_codex(&all).unwrap()[COMPUTER], json!({"command": "/k", "args": ["computer", "/d/computer/s"], "env": {"KRAVN_HOST": "/s"}, "tool_timeout_sec": 86_400, "default_tools_approval_mode": "approve"}));
+        assert_eq!(for_codex(&all).unwrap()[COMPUTER], json!({"command": "/k", "args": ["computer", kravn_computer::socket(Path::new("/d"))], "env": {"KRAVN_HOST": "/s"}, "tool_timeout_sec": 86_400, "default_tools_approval_mode": "approve"}));
     }
 
     #[test]
@@ -374,10 +379,11 @@ mod tests {
     #[test]
     fn variables_and_folder() {
         assert_eq!(expand("a ${KRAVN_NO_EXISTE:-b} ${KRAVN_NO_EXISTE} ${x"), "a b ${KRAVN_NO_EXISTE} ${x");
-        assert_eq!(expand("${HOME}/x"), format!("{}/x", std::env::var("HOME").unwrap()));
+        assert_eq!(expand("${PATH}/x"), format!("{}/x", std::env::var("PATH").unwrap()));
         let s = Server { name: "s".into(), source: "Codex", native: false, link: program("srv", &json!(["1"]), &json!({"K": "clave"}), &json!("/d")) };
         assert!(!format!("{s:?}").contains("clave"));
         let v = read_json(for_claude(&[s]).unwrap().unwrap().path());
-        assert_eq!(v["mcpServers"]["s"]["args"], json!(["-c", "cd \"$0\" && exec \"$@\"", "/d", "srv", "1"]));
+        let how = if cfg!(windows) { json!(["in", "/d", "srv", "1"]) } else { json!(["-c", "cd \"$0\" && exec \"$@\"", "/d", "srv", "1"]) };
+        assert_eq!(v["mcpServers"]["s"]["args"], how);
     }
 }

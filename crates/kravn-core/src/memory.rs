@@ -250,11 +250,11 @@ impl Record {
 pub fn changed(root: &Path, title: &str, detail: &str) -> Vec<String> {
     let paths: Vec<&str> = match title.split_once(' ') {
         Some(("Editar" | "Escribir", path)) => vec![path],
-        _ if title == "Cambios en archivos" => detail.lines().filter(|l| l.starts_with('/')).collect(),
+        _ if title == "Cambios en archivos" => detail.lines().filter(|l| Path::new(l).is_absolute()).collect(),
         _ => vec![],
     };
     let relative = paths.into_iter().filter_map(|p| Path::new(p).strip_prefix(root).ok());
-    relative.filter(|p| !p.starts_with(".kravn")).map(|p| p.display().to_string()).collect()
+    relative.filter(|p| !p.starts_with(".kravn")).map(crate::os::slashes).collect()
 }
 
 /// En una línea, corto y sin claves.
@@ -329,7 +329,7 @@ mod tests {
         let repo = home.path().join("mi repo");
         std::fs::create_dir_all(&repo).unwrap();
         let from = claude_folder(home.path(), &repo);
-        assert!(from.to_string_lossy().contains("-mi-repo/memory"));
+        assert!(crate::os::slashes(&from).contains("-mi-repo/memory"));
         put(from.join(INDEX), "- [A](a.md) — uno\n- [Yo](yo.md) — paga dos planes\n");
         put(from.join("a.md"), "nota");
         put(from.join("yo.md"), "---\nmetadata:\n  type: user\n---\nx");

@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use crate::os::slashes;
+
 const MAX_SCAN: usize = 50_000;
 const MAX_RESULTS: usize = 20;
 
@@ -16,7 +18,7 @@ pub fn since(root: &Path, start: u64) -> Vec<(String, u64)> {
     let changed = |e: ignore::DirEntry| {
         let at = e.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
         let path = e.path().strip_prefix(root).ok()?;
-        (at >= start && !path.starts_with(".kravn")).then(|| (path.to_string_lossy().into_owned(), at))
+        (at >= start && !path.starts_with(".kravn")).then(|| (slashes(path), at))
     };
     walk(root).filter_map(changed).collect()
 }
@@ -25,7 +27,7 @@ pub fn find(cwd: &Path, query: &str) -> Vec<String> {
     let query = query.to_lowercase();
     let mut found: Vec<(bool, usize, String)> = walk(cwd)
         .filter_map(|e| {
-            let path = e.path().strip_prefix(cwd).ok()?.to_string_lossy().into_owned();
+            let path = slashes(e.path().strip_prefix(cwd).ok()?);
             let lower = path.to_lowercase();
             if !lower.contains(&query) {
                 return None;

@@ -4,15 +4,16 @@
 //! Una conversación es un archivo con una entrada por línea: lo que se pidió, lo que pasó y el
 //! identificador con el que el programa del modelo puede retomarla.
 
-use std::fs::{DirBuilder, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use anyhow::{bail, Context, Result};
 use kravn_protocol::{Attachment, ChatInfo, Entry, Event, Hit, ProviderId, ASIDE};
 use serde::{Deserialize, Serialize};
+
+use crate::os;
 
 /// Letras que se guardan de cada acción: alcanza para releerla sin copiar archivos enteros.
 const DETAIL_CHARS: usize = 20_000;
@@ -85,11 +86,12 @@ pub fn read(path: &Path) -> Option<Saved> {
 ///
 /// El nombre con el que se guardan no alcanza para saber la ruta: se busca en el disco cuál coincide.
 pub fn projects(data: &Path) -> Vec<PathBuf> {
+    let disks = os::disks();
     let mut all: Vec<(std::time::SystemTime, PathBuf)> = crate::skills::entries(&data.join("chats")).into_iter().filter_map(|dir| {
         let name = dir.file_name()?.to_str()?.to_string();
         let chats = crate::skills::entries(&dir).into_iter().filter(|p| p.extension().is_some_and(|e| e == "jsonl"));
         let last = chats.filter_map(|p| p.metadata().ok()?.modified().ok()).max()?;
-        let place = locate(data, Path::new("/"), &name)?;
+        let place = disks.iter().find_map(|d| locate(data, d, &name))?;
         Some((last, place))
     }).collect();
     all.sort_by_key(|a| std::cmp::Reverse(a.0));
@@ -206,7 +208,7 @@ pub fn fork(from: &Path, to: &Path) -> Result<()> {
     let saved = read(from).context("No se encontró la conversación")?;
     let lines = std::fs::read_to_string(from)?;
     let keep: String = lines.lines().filter(|l| matches!(serde_json::from_str(l), Ok(Line::Model { .. } | Line::Entry { .. }))).map(|l| format!("{l}\n")).collect();
-    let mut f = OpenOptions::new().create_new(true).write(true).mode(0o600).open(to)?;
+    let mut f = os::private(OpenOptions::new().create_new(true).write(true)).open(to)?;
     f.write_all(keep.as_bytes())?;
     let title = saved.name().map(|n| format!("{n} (copia)"));
     let mut lines = vec![Line::Info { title, group: Some(saved.group), archived: None }];
@@ -232,7 +234,7 @@ pub fn import(to: &Path, from: &str, provider: ProviderId, session: Option<Strin
     if !to.exists() {
         bail!("No se pudo guardar la conversación");
     }
-    OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&text)?.write_all(copy.as_bytes())?;
+    os::private(OpenOptions::new().create(true).write(true).truncate(true)).open(&text)?.write_all(copy.as_bytes())?;
     Ok(())
 }
 
@@ -351,8 +353,8 @@ impl Log {
     fn write(&self, lines: &[Line]) {
         let Some(path) = &self.path else { return };
         let text: String = lines.iter().filter_map(|l| serde_json::to_string(l).ok()).map(|l| l + "\n").collect();
-        let _ = path.parent().map(|d| DirBuilder::new().recursive(true).mode(0o700).create(d));
-        let file = OpenOptions::new().create(true).append(true).mode(0o600).open(path);
+        let _ = path.parent().map(os::private_dir);
+        let file = os::private(OpenOptions::new().create(true).append(true)).open(path);
         let _ = file.and_then(|mut f| f.write_all(text.as_bytes()));
     }
 }
@@ -421,7 +423,7 @@ mod tests {
     #[test]
     fn finds_the_projects_that_have_conversations() {
         let data = tempfile::tempdir().unwrap();
-        let base = tempfile::tempdir_in("/tmp").unwrap();
+        let base = tempfile::tempdir_in(if cfg!(unix) { "/tmp".into() } else { os::real(&std::env::temp_dir()).unwrap() }).unwrap();
         // Los tres nombres se parecen: decide la huella de la ruta.
         for (name, chat) in [("mi app", true), ("mi-app", true), ("mi", false), ("borrada", true)] {
             let dir = base.path().join(name);
@@ -438,7 +440,6 @@ mod tests {
 
     #[test]
     fn a_conversation_comes_back_in_order() {
-        use std::os::unix::fs::PermissionsExt;
         let data = tempfile::tempdir().unwrap();
         let cwd = Path::new("/a/mi proyecto");
         let file = path(data.path(), cwd, "c-1").unwrap();
@@ -463,8 +464,10 @@ mod tests {
             _ => "?".into(),
         }).collect();
         assert_eq!(texts, ["  arreglá\nel ñandú ", "hola", "acción 20001", "fin", "a medias"]);
-        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(file.parent().unwrap().metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        #[cfg(unix)]
+        for (path, bits) in [(file.as_path(), 0o600), (file.parent().unwrap(), 0o700)] {
+            assert_eq!(std::os::unix::fs::PermissionsExt::mode(&path.metadata().unwrap().permissions()) & 0o777, bits);
+        }
 
         let all = list(data.path(), cwd, 0);
         assert_eq!((all.len(), all[0].id.as_str(), all[0].title.as_str()), (1, "c-1", "arreglá el ñandú"));

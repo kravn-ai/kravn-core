@@ -1,6 +1,7 @@
 //! El agente con pantallas de verdad: cada una es el programa que abren el editor y el navegador.
 
-use std::path::Path;
+mod support;
+
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -15,19 +16,20 @@ struct Home(tempfile::TempDir);
 
 impl Home {
     fn new() -> Self {
-        use std::os::unix::fs::PermissionsExt;
         // La ruta de un socket tiene que ser corta.
-        let dir = tempfile::tempdir_in("/tmp").unwrap();
-        let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake.py");
-        let bin = dir.path().join("claude");
-        std::fs::write(&bin, format!("#!/bin/sh\nFAKE_LOG='{}' exec python3 -I '{}' claude \"$@\"\n", dir.path().join("log").display(), fake.display())).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let dir = if cfg!(unix) { tempfile::tempdir_in("/tmp") } else { tempfile::tempdir() }.unwrap();
+        support::fake(dir.path(), "claude", "claude", &dir.path().join("log"));
         std::fs::create_dir(dir.path().join("p")).unwrap();
         Home(dir)
     }
 
-    fn path(&self) -> String {
-        format!("{}:/usr/bin:/bin:{}", self.0.path().display(), std::env::var("PATH").unwrap())
+    /// Todo lo de esta computadora, con otra carpeta personal y el programa simulado primero.
+    fn env(&self) -> std::collections::BTreeMap<String, String> {
+        let home = self.0.path().display().to_string();
+        let path = std::env::join_paths([self.0.path().to_path_buf()].into_iter().chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
+        let mut all: std::collections::BTreeMap<_, _> = std::env::vars().filter(|(k, _)| !["HOME", "USERPROFILE", "PATH"].iter().any(|n| k.eq_ignore_ascii_case(n))).collect();
+        all.extend([("HOME".into(), home.clone()), ("USERPROFILE".into(), home), ("PATH".into(), path.into_string().unwrap())]);
+        all
     }
 
     fn data(&self) -> std::path::PathBuf {
@@ -35,13 +37,13 @@ impl Home {
     }
 
     fn screen(&self) -> Screen {
-        let mut child = Command::new(CORE).env("HOME", self.0.path()).env("PATH", self.path()).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+        let mut child = Command::new(CORE).env_clear().envs(self.env()).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
         let (to, from) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()).lines());
         Screen { child, to, from, cwd: self.0.path().join("p").display().to_string() }
     }
 
     fn hello(&self) -> agent::Hello {
-        agent::Hello::new(CORE.into(), [("HOME".into(), self.0.path().display().to_string()), ("PATH".into(), self.path())].into())
+        agent::Hello::new(CORE.into(), self.env())
     }
 
     /// Los agentes prendidos en esta carpeta.
@@ -49,21 +51,26 @@ impl Home {
         let mut link = agent::connect(&self.data(), &agent::Hello { watch: true, ..self.hello() }).await.unwrap();
         let status: Value = serde_json::from_str(&link.rx.recv().await.unwrap()).unwrap();
         assert_eq!(status["type"], "status");
-        let out = std::process::Command::new("/usr/sbin/lsof").arg("-t").arg(self.data().join("agent.lock")).output().unwrap();
-        String::from_utf8(out.stdout).unwrap().lines().next().unwrap().parse().unwrap()
+        std::fs::read_to_string(self.data().join("agent.pid")).unwrap().parse().unwrap()
     }
 }
 
 impl Drop for Home {
     fn drop(&mut self) {
-        let _ = std::process::Command::new("/usr/sbin/lsof").arg("-t").arg(self.data().join("agent.lock")).output().map(|o| {
-            for pid in String::from_utf8_lossy(&o.stdout).lines().filter(|p| **p != *std::process::id().to_string()) {
-                let _ = std::process::Command::new("kill").arg(pid).status();
-            }
-        });
+        // Solo si sigue prendido: el número pudo pasar a otro programa.
+        let on = std::fs::File::open(self.data().join("agent.lock")).is_ok_and(|f| f.try_lock().is_err());
+        if let Some(pid) = std::fs::read_to_string(self.data().join("agent.pid")).ok().filter(|p| on && *p != std::process::id().to_string()) {
+            kill(pid.parse().unwrap());
+        }
         // Que terminen los procesos de trabajo, que todavía escriben en la carpeta.
         std::thread::sleep(Duration::from_millis(900));
     }
+}
+
+fn kill(pid: u64) {
+    let pid = pid.to_string();
+    let (program, args) = if cfg!(windows) { ("taskkill", ["/F", "/PID", &pid]) } else { ("kill", ["-9", "--", &pid]) };
+    std::process::Command::new(program).args(args).stdout(Stdio::null()).status().unwrap();
 }
 
 struct Screen {
@@ -109,6 +116,16 @@ impl Screen {
 
 fn texts(history: &Value) -> Vec<String> {
     history["entries"].as_array().unwrap().iter().filter_map(|e| Some(e["text"].as_str().or(e["event"]["delta"].as_str())?.to_string())).collect()
+}
+
+/// Así se abre en Windows un servidor MCP que tiene su propia carpeta.
+#[test]
+fn a_program_runs_in_another_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("acá"), "").unwrap();
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let out = std::process::Command::new(CORE).arg("in").arg(dir.path()).args([python, "-c", "import os, sys; print(len(os.listdir())); sys.exit(3)"]).output().unwrap();
+    assert_eq!((String::from_utf8_lossy(&out.stdout).trim(), out.status.code()), ("1", Some(3)));
 }
 
 #[tokio::test]
@@ -173,14 +190,13 @@ async fn signing_in_is_asked_again_if_its_process_is_gone() {
     }
     a.say(json!({"type": "sign_in", "provider": "claude", "console": false})).await;
     let first = page(&mut a).await;
-    let kill = async || std::process::Command::new("kill").args(["-9", &home.pid().await.to_string()]).status().unwrap();
-    kill().await;
+    kill(home.pid().await);
     // Sin que el usuario haga nada: la página de antes ya no sirve y hay una nueva.
     assert_ne!(page(&mut a).await, first);
     a.say(json!({"type": "cancel_sign_in", "provider": "claude"})).await;
     a.send("buenas").await;
     a.until("done").await;
-    kill().await;
+    kill(home.pid().await);
     a.send("otra").await;
     let after = loop {
         let v: Value = serde_json::from_str(&a.from.next_line().await.unwrap().unwrap()).unwrap();
@@ -198,7 +214,7 @@ async fn if_the_agent_dies_another_one_starts_and_nothing_is_lost() {
     a.send("buenas").await;
     a.until("done").await;
     let old = home.pid().await;
-    std::process::Command::new("kill").args(["-9", &old.to_string()]).status().unwrap();
+    kill(old);
     a.send("otra").await;
     a.until("done").await;
     assert_ne!(home.pid().await, old);

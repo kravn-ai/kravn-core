@@ -500,5 +500,6 @@
  "Más tarde": "Пізніше",
  "No se pudo instalar la versión {} de Kravn. Probá más tarde.": "Не вдалося встановити Kravn {}. Спробуйте пізніше.",
  "Abriendo el navegador…": "Відкриваємо браузер…",
- "No se pudo abrir la página para iniciar sesión": "Не вдалося відкрити сторінку входу"
+ "No se pudo abrir la página para iniciar sesión": "Не вдалося відкрити сторінку входу",
+ "Aviso: el sistema no deja aislar los comandos de GPT y los modelos locales, y algunos van a fallar. Instalá `bubblewrap` y, en Ubuntu, su perfil de AppArmor.": "Увага: система не дозволяє ізолювати команди GPT і локальних моделей, і деякі завершаться з помилкою. Установіть `bubblewrap`, а в Ubuntu ще й його профіль AppArmor."
 }

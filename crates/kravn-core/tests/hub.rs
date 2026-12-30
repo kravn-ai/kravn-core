@@ -1,3 +1,5 @@
+mod support;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -8,13 +10,8 @@ use serde_json::Value;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
 fn setup() -> (tempfile::TempDir, Hub, UnboundedReceiver<Event>) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
-    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake.py");
-    let bin = dir.path().join("claude");
-    let log = dir.path().join("log");
-    std::fs::write(&bin, format!("#!/bin/sh\nFAKE_LOG='{}' exec python3 -I '{}' claude \"$@\"\n", log.display(), fake.display())).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    support::fake(dir.path(), "claude", "claude", &dir.path().join("log"));
     let env = Env { home: dir.path().into(), path: vec![dir.path().into()], ollama_url: "http://127.0.0.1:1".into() };
     let (tx, rx) = unbounded_channel();
     let hub = Hub::new(env, "/no/existe".into(), dir.path().into(), tx);
@@ -110,7 +107,7 @@ async fn claude_uses_the_project_memory_and_the_request_is_logged() {
     hub.handle(send(&repo, "hola"));
     while !matches!(next(&mut rx).await, Event::Done { .. }) {}
     let start = std::fs::read_to_string(dir.path().join("log")).unwrap().lines().next().unwrap().to_string();
-    assert!(start.contains("autoMemoryDirectory") && start.contains("proyecto/.kravn/memory"), "{start}");
+    assert!(start.contains("autoMemoryDirectory") && start.replace(r"\\\\", "/").contains("proyecto/.kravn/memory"), "{start}");
     let day = std::fs::read_dir(repo.join(".kravn/memory/journal")).unwrap().next().unwrap().unwrap().path();
     let text = std::fs::read_to_string(day).unwrap();
     assert!(text.contains("Claude opus") && text.contains("Request: hola") && text.contains("Result: hola"), "{text}");
@@ -231,12 +228,8 @@ async fn sessions_of_a_project_see_and_write_to_each_other() {
 
 #[tokio::test]
 async fn a_conversation_goes_on_with_a_model_of_another_provider() {
-    use std::os::unix::fs::PermissionsExt;
     let (dir, mut hub, mut rx) = setup();
-    let claude = std::fs::read_to_string(dir.path().join("claude")).unwrap();
-    let codex = dir.path().join("codex");
-    std::fs::write(&codex, claude.replace("fake.py' claude", "fake.py' codex")).unwrap();
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    support::fake(dir.path(), "codex", "codex", &dir.path().join("log"));
     // La sesión de Claude Code existe: aun así no sirve para seguir lo que se habló con otro.
     std::fs::create_dir_all(dir.path().join(".claude/projects/x")).unwrap();
     std::fs::write(dir.path().join(".claude/projects/x/s1.jsonl"), "").unwrap();

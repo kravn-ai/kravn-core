@@ -51,6 +51,7 @@ project keeps its own `PATH` and Python.
 
 ## Files
 
-In `~/Library/Application Support/Kravn Code/`: `agent.sock` (only the user can connect),
-`agent.lock` (so there is only one) and `agent.log`. A socket's path can't be longer than
+In Kravn's folder (see [systems.md](systems.md)): `agent.sock` (only the user can connect),
+`agent.lock` (so there is only one), `agent.pid` and `agent.log`. On Windows, `agent.sock` is a
+text file with the name of a pipe. A socket's path can't be longer than
 104 characters: tests use a short temporary `HOME` in `/tmp`.

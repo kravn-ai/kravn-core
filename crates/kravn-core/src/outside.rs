@@ -70,7 +70,7 @@ pub fn read(home: &Path, cwd: &Path, root: &Path, provider: ProviderId, id: &str
     };
     let title = short(&named.or_else(|| parsed.first()).unwrap_or_default());
     // Claude Code busca la sesión en la carpeta desde la que se lo llama.
-    let resumable = provider != ProviderId::Claude || path.parent().and_then(Path::file_name).is_some_and(|n| n == slug(cwd).as_str());
+    let resumable = provider != ProviderId::Claude || path.parent().and_then(Path::file_name).is_some_and(|n| same(&n.to_string_lossy(), &slug(cwd)));
     Ok(Session { title, model: std::mem::take(&mut parsed.model), entries: parsed.entries, resumable })
 }
 
@@ -137,6 +137,11 @@ fn slug(path: &Path) -> String {
     path.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
+/// En Windows, la letra del disco puede venir en mayúscula o en minúscula.
+fn same(a: &str, b: &str) -> bool {
+    if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b }
+}
+
 fn stem(path: &Path) -> String {
     path.file_stem().unwrap_or_default().to_string_lossy().into()
 }
@@ -162,7 +167,7 @@ fn is_jsonl(p: &Path) -> bool {
 
 fn claude_files(home: &Path, root: &Path) -> Vec<PathBuf> {
     let name = slug(root);
-    let inside = |p: &PathBuf| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n == name || n.starts_with(&format!("{name}-")));
+    let inside = |p: &PathBuf| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| same(n, &name) || n.get(..name.len()).is_some_and(|start| same(start, &name)) && n[name.len()..].starts_with('-'));
     crate::skills::entries(&home.join(".claude/projects")).into_iter().filter(inside).flat_map(|d| crate::skills::entries(&d)).filter(|p| is_jsonl(p)).collect()
 }
 

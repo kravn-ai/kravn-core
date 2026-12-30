@@ -12,6 +12,7 @@ pub struct JsonProcess {
     tx: mpsc::UnboundedSender<Value>,
     /// Al soltarse, el proceso termina (`kill_on_drop`).
     _child: Child,
+    _family: Option<crate::os::Family>,
 }
 
 impl JsonProcess {
@@ -24,6 +25,7 @@ impl JsonProcess {
             .kill_on_drop(true)
             .spawn()
             .context("no se pudo iniciar el programa")?;
+        let family = crate::os::Family::of(&child);
         let mut stdin = child.stdin.take().context("sin stdin")?;
         let mut lines = BufReader::new(child.stdout.take().context("sin stdout")?).lines();
         let (tx, mut to_child) = mpsc::unbounded_channel::<Value>();
@@ -44,7 +46,7 @@ impl JsonProcess {
                 }
             }
         });
-        Ok((JsonProcess { tx, _child: child }, rx))
+        Ok((JsonProcess { tx, _child: child, _family: family }, rx))
     }
 
     pub fn send(&self, v: Value) -> Result<()> {
