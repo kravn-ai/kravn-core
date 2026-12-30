@@ -173,7 +173,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_official_program_gets_the_code_and_its_reason_is_shown() {
-        let ok = try_with("echo 'Visit https://a.b/c '; printf 'Paste code > '; read c; [ \"$c\" = 123 ] && [ \"$1 $2\" = 'auth login' ]", Some(" 123 ")).await;
+        let ok = try_with("echo 'Visit https://a.b/c '; printf 'Paste code > '; read c; sleep 0.3; [ \"$c\" = 123 ] && [ \"$1 $2\" = 'auth login' ]", Some(" 123 ")).await;
         assert_eq!(ok, [SignInStep::Waiting { url: None }, SignInStep::Waiting { url: Some("https://a.b/c".into()) }, SignInStep::Done]);
         let bad = try_with("echo 'https://a.b '; echo 'Login failed: denied' >&2; exit 1", None).await;
         assert_eq!(bad.last(), Some(&SignInStep::Failed { message: "Login failed: denied".into() }));
