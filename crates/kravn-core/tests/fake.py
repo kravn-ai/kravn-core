@@ -5,6 +5,11 @@ def out(o): print(json.dumps(o), flush=True)
 def note(o): log.write(json.dumps(o) + "\n"); log.flush()
 kind = sys.argv[1]
 note({"start": sys.argv[2:], "cwd": os.getcwd()})
+if sys.argv[2:4] == ["auth", "login"]:
+    import time
+    print("If the browser didn't open, visit: https://claude.ai/oauth/" + str(os.getpid()), flush=True)
+    time.sleep(20)
+    sys.exit(1)
 if "--mcp-config" in sys.argv: note({"mcp": open(sys.argv[sys.argv.index("--mcp-config") + 1]).read()})
 n = 0
 for line in sys.stdin:

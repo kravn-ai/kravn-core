@@ -498,5 +498,7 @@
  "Actualizar Kravn": "Kravn 업데이트",
  "Hay una versión nueva de Kravn: {}.": "Kravn 새 버전이 있습니다: {}.",
  "Más tarde": "나중에",
- "No se pudo instalar la versión {} de Kravn. Probá más tarde.": "Kravn {}을(를) 설치하지 못했습니다. 나중에 다시 시도하세요."
+ "No se pudo instalar la versión {} de Kravn. Probá más tarde.": "Kravn {}을(를) 설치하지 못했습니다. 나중에 다시 시도하세요.",
+ "Abriendo el navegador…": "브라우저를 여는 중…",
+ "No se pudo abrir la página para iniciar sesión": "로그인 페이지를 열 수 없습니다"
 }

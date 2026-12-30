@@ -498,5 +498,7 @@
  "Actualizar Kravn": "Kravn を更新",
  "Hay una versión nueva de Kravn: {}.": "Kravn の新しいバージョンがあります: {}。",
  "Más tarde": "後で",
- "No se pudo instalar la versión {} de Kravn. Probá más tarde.": "Kravn {} をインストールできませんでした。後でもう一度お試しください。"
+ "No se pudo instalar la versión {} de Kravn. Probá más tarde.": "Kravn {} をインストールできませんでした。後でもう一度お試しください。",
+ "Abriendo el navegador…": "ブラウザーを開いています…",
+ "No se pudo abrir la página para iniciar sesión": "サインインページを開けませんでした"
 }

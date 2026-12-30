@@ -498,5 +498,7 @@
  "Actualizar Kravn": "Atualizar o Kravn",
  "Hay una versión nueva de Kravn: {}.": "Há uma nova versão do Kravn: {}.",
  "Más tarde": "Mais tarde",
- "No se pudo instalar la versión {} de Kravn. Probá más tarde.": "Não foi possível instalar o Kravn {}. Tente mais tarde."
+ "No se pudo instalar la versión {} de Kravn. Probá más tarde.": "Não foi possível instalar o Kravn {}. Tente mais tarde.",
+ "Abriendo el navegador…": "Abrindo o navegador…",
+ "No se pudo abrir la página para iniciar sesión": "Não foi possível abrir a página de login"
 }

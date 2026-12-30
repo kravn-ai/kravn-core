@@ -434,6 +434,10 @@ impl Agent {
                 self.give(to, line);
             }
             kind => {
+                if kind == "sign_in" {
+                    let at = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_secs();
+                    eprintln!("{at}: una pantalla pidió iniciar sesión en {}", v["provider"]);
+                }
                 if let (true, Some(l), Some(t)) = (kind == "edit_chat", self.live.get_mut(&chat), v["title"].as_str()) {
                     l.title = t.into();
                 }
@@ -639,6 +643,8 @@ struct Open {
     chats: HashMap<String, (String, bool)>,
     /// Con qué se anota cada una para que las otras sesiones la vean.
     ready: HashMap<String, Value>,
+    /// El inicio de sesión que espera al navegador. Lo atiende el proceso de la pantalla: si cambia, hay que pedirlo de nuevo.
+    sign_in: Option<String>,
 }
 
 impl Open {
@@ -647,7 +653,7 @@ impl Open {
         let busy = self.chats.iter().filter(|(_, c)| c.1).map(|(chat, (cwd, _))| json!({"type": "open_chat", "cwd": cwd, "chat": chat}));
         // La que trabaja se anota cuando termina, al llegar su historial.
         let idle = self.ready.iter().filter(|(chat, _)| self.chats.get(*chat).is_none_or(|c| !c.1)).map(|(_, r)| r.clone());
-        busy.chain(idle).map(|v| v.to_string()).collect()
+        busy.chain(idle).map(|v| v.to_string()).chain(self.sign_in.clone()).collect()
     }
 
     fn said(&mut self, line: &str) {
@@ -669,12 +675,17 @@ impl Open {
                 self.chats.insert(chat, (text(&v, "cwd"), true));
             }
             "open_chat" => drop(self.chats.entry(chat).or_insert((text(&v, "cwd"), false))),
+            "sign_in" => self.sign_in = Some(line.into()),
+            "cancel_sign_in" => self.sign_in = None,
             "close" | "delete_chat" => drop((self.chats.remove(&chat), self.ready.remove(&chat))),
             _ => {}
         }
     }
 
     fn heard(&mut self, v: &Value) {
+        if v["type"] == "sign_in" && v["step"]["kind"] != "waiting" {
+            self.sign_in = None;
+        }
         if let Some(c) = v["chat"].as_str().and_then(|c| self.chats.get_mut(c)) {
             match v["type"].as_str().unwrap_or_default() {
                 "started" | "asked" => c.1 = true,
@@ -696,7 +707,11 @@ pub async fn relay(data: &Path, mut hello: Hello, from: &mut UnboundedReceiver<S
         hello.chats = open.chats.keys().cloned().collect();
         let Ok(mut link) = connect(data, &hello).await else { return Err(waiting.into()) };
         // Lo que estaba en curso se vuelve a mostrar desde el historial, antes de seguir con lo demás.
-        open.again().into_iter().for_each(|line| waiting.push_front(line));
+        for line in open.again() {
+            if !waiting.contains(&line) {
+                waiting.push_front(line);
+            }
+        }
         for line in &waiting {
             open.said(line);
             let _ = link.tx.send(line.clone());

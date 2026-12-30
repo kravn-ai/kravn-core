@@ -294,6 +294,8 @@ fn App() -> impl IntoView {
     let outside = RwSignal::new(None::<Option<Vec<Outside>>>);
     let brought = RwSignal::new(Vec::<String>::new());
     let signing = RwSignal::new(None::<(ProviderId, SignInStep)>);
+    // Cuál es el pedido de inicio de sesión en curso, y si ya contestó algo.
+    let sign_try = StoredValue::new((0u32, false));
     // El último pedido no llegó al modelo: se repite solo al iniciar sesión.
     let blocked = RwSignal::new(None::<(String, ProviderId)>);
     let snoozed = RwSignal::new(load("snoozed").and_then(|v| v.parse::<u64>().ok()));
@@ -422,6 +424,7 @@ fn App() -> impl IntoView {
                     return;
                 }
                 Event::SignIn { provider, step } => {
+                    sign_try.update_value(|t| t.1 = true);
                     if *step == SignInStep::Done {
                         providers.update(|all| all.iter_mut().filter(|p| p.provider == *provider).for_each(|p| p.account = Some(Account { signed: true, expires: None })));
                         signing.set(None);
@@ -788,6 +791,15 @@ fn App() -> impl IntoView {
         code.set(String::new());
         signing.set(Some((provider, SignInStep::Waiting { url: None })));
         request(&Request::SignIn { provider, console });
+        // Si el pedido se perdió se repite una vez, y si igual no aparece la página se avisa: no hay que quedarse esperando nada.
+        let me = sign_try.with_value(|t| t.0) + 1;
+        sign_try.set_value((me, false));
+        let stuck = move || sign_try.with_value(|t| t.0) == me && signing.with_untracked(|s| matches!(s, Some((p, SignInStep::Waiting { url: None })) if *p == provider));
+        set_timeout(move || if stuck() && !sign_try.with_value(|t| t.1) { request(&Request::SignIn { provider, console }) }, std::time::Duration::from_secs(5));
+        set_timeout(move || if stuck() {
+            request(&Request::CancelSignIn { provider });
+            signing.set(Some((provider, SignInStep::Failed { message: "No se pudo abrir la página para iniciar sesión".into() })));
+        }, std::time::Duration::from_secs(15));
     };
     // También si se inició sesión en otra ventana.
     Effect::new(move |_| {
@@ -1309,7 +1321,7 @@ fn App() -> impl IntoView {
                     <strong>{say(&format!("Iniciá sesión en {} para seguir", name))}</strong>
                     {failed.map(|f| view! { <p class="note bad">{f}</p> })}
                     {if waiting { view! {
-                        <p class="note">{say("Terminá en el navegador. Kravn sigue solo cuando esté listo.")}</p>
+                        <p class="note">{if url.is_some() { say("Terminá en el navegador. Kravn sigue solo cuando esté listo.") } else { say("Abriendo el navegador…") }}</p>
                         {(who == ProviderId::Claude && url.is_some()).then(|| view! {
                             <div class="line">
                                 <input placeholder=say("¿Te dio un código? Pegalo acá") aria-label=say("Código para iniciar sesión") autocomplete="off" prop:value=move || code.get() on:input=move |e| code.set(event_target_value(&e))

@@ -161,6 +161,37 @@ async fn two_screens_show_the_same_conversation() {
 }
 
 #[tokio::test]
+async fn signing_in_is_asked_again_if_its_process_is_gone() {
+    let home = Home::new();
+    let mut a = home.screen();
+    async fn page(a: &mut Screen) -> String {
+        loop {
+            if let Some(url) = a.until("sign_in").await["step"]["url"].as_str() {
+                return url.into();
+            }
+        }
+    }
+    a.say(json!({"type": "sign_in", "provider": "claude", "console": false})).await;
+    let first = page(&mut a).await;
+    let kill = async || std::process::Command::new("kill").args(["-9", &home.pid().await.to_string()]).status().unwrap();
+    kill().await;
+    // Sin que el usuario haga nada: la página de antes ya no sirve y hay una nueva.
+    assert_ne!(page(&mut a).await, first);
+    a.say(json!({"type": "cancel_sign_in", "provider": "claude"})).await;
+    a.send("buenas").await;
+    a.until("done").await;
+    kill().await;
+    a.send("otra").await;
+    let after = loop {
+        let v: Value = serde_json::from_str(&a.from.next_line().await.unwrap().unwrap()).unwrap();
+        if v["type"] == "sign_in" || v["type"] == "done" {
+            break v["type"].clone();
+        }
+    };
+    assert_eq!(after, "done", "si se canceló no se vuelve a pedir");
+}
+
+#[tokio::test]
 async fn if_the_agent_dies_another_one_starts_and_nothing_is_lost() {
     let home = Home::new();
     let mut a = home.screen();

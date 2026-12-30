@@ -498,5 +498,7 @@
  "Actualizar Kravn": "更新 Kravn",
  "Hay una versión nueva de Kravn: {}.": "Kravn 有新版本：{}。",
  "Más tarde": "稍后",
- "No se pudo instalar la versión {} de Kravn. Probá más tarde.": "无法安装 Kravn {}。请稍后再试。"
+ "No se pudo instalar la versión {} de Kravn. Probá más tarde.": "无法安装 Kravn {}。请稍后再试。",
+ "Abriendo el navegador…": "正在打开浏览器…",
+ "No se pudo abrir la página para iniciar sesión": "无法打开登录页面"
 }
