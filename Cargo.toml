@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/kravn-protocol", "crates/kravn-core", "crates/kravn-panel", "crates/kravn-say"]
+members = ["crates/kravn-protocol", "crates/kravn-core", "crates/kravn-panel", "crates/kravn-say", "crates/kravn-connectors"]
 
 [workspace.package]
 version = "0.1.0"
@@ -18,3 +18,47 @@ strip = true
 
 [profile.release.package.kravn-panel]
 opt-level = "z"
+
+# Without optimizing them, reading a PDF or a photo takes minutes, and the tests of the connectors do it.
+[profile.dev.package.calamine]
+opt-level = 2
+[profile.dev.package.cfb]
+opt-level = 2
+[profile.dev.package.crc32fast]
+opt-level = 2
+[profile.dev.package.flate2]
+opt-level = 2
+[profile.dev.package.hayro-ccitt]
+opt-level = 2
+[profile.dev.package.hayro-cmap]
+opt-level = 2
+[profile.dev.package.hayro-font]
+opt-level = 2
+[profile.dev.package.hayro-interpret]
+opt-level = 2
+[profile.dev.package.hayro-jbig2]
+opt-level = 2
+[profile.dev.package.hayro-jpeg2000]
+opt-level = 2
+[profile.dev.package.hayro-postscript]
+opt-level = 2
+[profile.dev.package.hayro-syntax]
+opt-level = 2
+[profile.dev.package.heif-oxide]
+opt-level = 2
+[profile.dev.package.jpeg-encoder]
+opt-level = 2
+[profile.dev.package.kurbo]
+opt-level = 2
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+[profile.dev.package.quick-xml]
+opt-level = 2
+[profile.dev.package.read-fonts]
+opt-level = 2
+[profile.dev.package.skrifa]
+opt-level = 2
+[profile.dev.package.zip]
+opt-level = 2
+[profile.dev.package.zlib-rs]
+opt-level = 2

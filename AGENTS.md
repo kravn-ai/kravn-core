@@ -11,6 +11,8 @@ apply here too.
 - `crates/kravn-panel`: the chat panel (Leptos, WebAssembly), the same on every screen.
 - `crates/kravn-protocol`: the messages between them, one JSON per line.
 - `crates/kravn-say`: translations for the Rust code.
+- `crates/kravn-connectors`: Jira, Google Cloud, Teams and the other integrations, shared with
+  the gateway (`../kravn-mcp`). Read `docs/connectors.md` before changing one.
 - `web/`: the panel's styles and startup. `theme.css` gives the editor's colors to the
   screens that are not an editor.
 - `locales/`: the thirteen languages of the three screens.
@@ -19,6 +21,8 @@ apply here too.
 ## Rules
 
 - A change here reaches the three screens. Build and test all of them.
+- A change in a connector also reaches the gateway, which takes a fixed commit of this
+  repository.
 - Nothing specific to one screen goes here. The panel asks for it with a message, and each
   screen answers in its own way.
 - Two screens can show the same conversation: whatever one of them changes has to reach
