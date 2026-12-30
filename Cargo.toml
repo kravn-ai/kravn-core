@@ -26,6 +26,8 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.crc32fast]
 opt-level = 2
+[profile.dev.package.encoding_rs]
+opt-level = 2
 [profile.dev.package.flate2]
 opt-level = 2
 [profile.dev.package.hayro-ccitt]
@@ -48,7 +50,11 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.jpeg-encoder]
 opt-level = 2
+[profile.dev.package.kravn-connectors]
+opt-level = 2
 [profile.dev.package.kurbo]
+opt-level = 2
+[profile.dev.package.memchr]
 opt-level = 2
 [profile.dev.package.miniz_oxide]
 opt-level = 2
