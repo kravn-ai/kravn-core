@@ -218,6 +218,9 @@ fn matches(rule: &str, call: &Call, cwd: &Path, home: &Path, exact: bool) -> boo
         return edits(tool) && spec.is_none_or(|s| covers(s, call.input["file_path"].as_str().unwrap_or_default(), cwd, home));
     }
     // `mcp__servidor` abarca todas sus herramientas.
+    if call.tool == "Read" {
+        return tool == "Read" && spec.is_none_or(|s| covers(s, call.input["file_path"].as_str().unwrap_or_default(), cwd, home));
+    }
     glob(tool, &call.tool) || call.tool.strip_prefix(tool).is_some_and(|rest| tool.starts_with("mcp__") && rest.starts_with("__"))
 }
 
@@ -584,7 +587,75 @@ pub async fn terminal(command: &str, cwd: &Path, home: &Path, project: &Path, so
     Ok(decision["behavior"] == "allow")
 }
 
-/// `kravn-core hook`: lo llama Codex.
+/// Los hooks de Kravn para Antigravity, si el proyecto los necesita. El resto de los eventos los atiende `before`.
+pub fn for_antigravity(s: &Settings, command: &str) -> Option<Value> {
+    let needed: Vec<_> = s.events().into_iter().map(|(e, _)| e).filter(|e| matches!(*e, "PreToolUse" | "PostToolUse")).collect();
+    let mut own = json!({});
+    for event in &needed {
+        own[*event] = json!([{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 86400}]}]);
+    }
+    (!needed.is_empty()).then(|| json!({"kravn": own}))
+}
+
+/// Los hooks del proyecto que van antes de un pedido, para un programa que no los tiene. Devuelve lo que agregan.
+pub async fn before(g: &Guard, home: &Path, cwd: &Path, text: &str, new: bool) -> Result<Vec<String>> {
+    let settings = Settings::load(home, &g.project)?;
+    let mut all = vec![];
+    for event in ["SessionStart", "UserPromptSubmit"] {
+        if settings.groups(event).next().is_none() || event == "SessionStart" && !new {
+            continue;
+        }
+        let input = json!({"hook_event_name": event, "cwd": cwd, "prompt": text, "source": "startup"});
+        let Some(v) = decide(&input, home, &g.project, &g.socket).await? else { continue };
+        if v["decision"] == "block" {
+            bail!("{}", v["reason"].as_str().unwrap_or("Lo frenó un hook del proyecto"));
+        }
+        all.extend(v["hookSpecificOutput"]["additionalContext"].as_str().map(String::from));
+    }
+    Ok(all)
+}
+
+/// Lo que dicen las reglas y los hooks del proyecto de un permiso. `None`: nada, decide el usuario.
+pub async fn permit(g: &Guard, home: &Path, cwd: &Path, tool: &str, input: &Value) -> Option<bool> {
+    let input = json!({"hook_event_name": "PermissionRequest", "cwd": cwd, "tool_name": tool, "tool_input": input});
+    match decide(&input, home, &g.project, &g.socket).await {
+        Ok(v) => match v?["hookSpecificOutput"]["decision"]["behavior"].as_str() {
+            Some("allow") => Some(true),
+            Some("deny") => Some(false),
+            _ => None,
+        },
+        Err(_) => Some(false),
+    }
+}
+
+/// Lo que manda Antigravity, como lo mandaría Claude Code.
+fn from_antigravity(v: &Value) -> Value {
+    let (tool, input) = crate::providers::antigravity::known(v["toolCall"]["name"].as_str().unwrap_or_default(), &v["toolCall"]["args"]);
+    json!({"hook_event_name": v["hookEventName"], "session_id": v["conversationId"], "transcript_path": v["transcriptPath"], "cwd": v["cwd"], "tool_name": tool, "tool_input": input})
+}
+
+/// La respuesta, como la espera Antigravity: ante un error seguiría como si nada, así que se frena acá.
+fn to_antigravity(asked: &Value, answer: Result<Option<Value>>) -> Value {
+    if asked["hookEventName"] != "PreToolUse" {
+        return json!({});
+    }
+    let own = match answer {
+        Ok(v) => v.unwrap_or_default()["hookSpecificOutput"].take(),
+        Err(e) => json!({"permissionDecision": "deny", "permissionDecisionReason": format!("{e:#}")}),
+    };
+    if own["permissionDecision"] == "deny" {
+        return json!({"decision": "deny", "reason": own["permissionDecisionReason"]});
+    }
+    let name = asked["toolCall"]["name"].as_str().unwrap_or_default();
+    match own.get("updatedInput").map(|new| crate::providers::antigravity::rewritten(name, new)) {
+        Some(Some(new)) => json!({"decision": "allow", "overwrite": new}),
+        Some(None) => json!({"decision": "deny", "reason": "Un hook del proyecto cambia esta acción y Kravn no la puede cambiar en Antigravity"}),
+        // Sin opinión: el permiso se pide como siempre.
+        None => json!({}),
+    }
+}
+
+/// `kravn-core hook`: lo llaman Codex y Antigravity.
 pub async fn main() -> i32 {
     let mut text = String::new();
     let (Some(socket), Some(project)) = (std::env::var_os(SOCKET), std::env::var_os(PROJECT)) else { return 0 };
@@ -592,6 +663,10 @@ pub async fn main() -> i32 {
         return 1;
     }
     let input: Value = serde_json::from_str(&text).unwrap_or_default();
+    if input["toolCall"].is_object() {
+        println!("{}", to_antigravity(&input, decide(&from_antigravity(&input), &os::home(), project.as_ref(), socket.as_ref()).await));
+        return 0;
+    }
     match decide(&input, &os::home(), project.as_ref(), socket.as_ref()).await {
         Ok(Some(v)) => println!("{v}"),
         Ok(None) => {}
@@ -623,6 +698,28 @@ mod tests {
             Verdict::Allow => "sí",
             Verdict::Unknown => "-",
         }
+    }
+
+    #[tokio::test]
+    async fn antigravity_obeys_the_rules_of_the_project() {
+        let home = tempfile::tempdir().unwrap();
+        let project = home.path().join("p");
+        std::fs::create_dir_all(project.join(".claude")).unwrap();
+        std::fs::write(project.join(".claude/settings.json"), r#"{"permissions":{"deny":["Read(.env)","Bash(rm:*)"],"allow":["Bash(ls:*)"]}}"#).unwrap();
+        let g = Guard { socket: home.path().join("s"), project: project.clone() };
+        assert!(for_antigravity(&Settings::load(home.path(), &project).unwrap(), "k hook").unwrap()["kravn"]["PreToolUse"].is_array());
+        assert_eq!(for_antigravity(&Settings::default(), "k hook"), None);
+        for (name, args, no) in [("read_file", json!({"Path": project.join(".env")}), true), ("run_command", json!({"CommandLine": "ls && rm x"}), true), ("read_file", json!({"Path": "a"}), false)] {
+            let asked = json!({"hookEventName": "PreToolUse", "cwd": project, "toolCall": {"name": name, "args": args}});
+            let v = to_antigravity(&asked, decide(&from_antigravity(&asked), home.path(), &project, &g.socket).await);
+            assert_eq!(v["decision"] == "deny", no, "{name} {v}");
+        }
+        let asked = json!({"hookEventName": "PreToolUse", "toolCall": {"name": "run_command"}});
+        assert_eq!(to_antigravity(&asked, Err(anyhow::anyhow!("x")))["decision"], "deny");
+        let bash = |c: &str| json!({"command": c});
+        assert_eq!(permit(&g, home.path(), &project, "Bash", &bash("ls -la")).await, Some(true));
+        assert_eq!(permit(&g, home.path(), &project, "Bash", &bash("rm x")).await, Some(false));
+        assert_eq!(permit(&g, home.path(), &project, "Bash", &bash("curl x")).await, None);
     }
 
     #[test]

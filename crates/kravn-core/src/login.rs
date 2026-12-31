@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
-use crate::detect::{find_claude, find_codex, Env};
+use crate::detect::{find_antigravity, find_claude, find_codex, Env};
 use crate::providers::Events;
 
 /// Lo que se espera a que el usuario termine en el navegador.
@@ -40,6 +40,11 @@ async fn program(env: &Env, provider: ProviderId, console: bool, tell: &impl Fn(
         ProviderId::Claude => {
             let mut c = tokio::process::Command::new(find_claude(env).context("Claude Code no está instalado")?);
             c.args(["auth", "login"]).args(console.then_some("--console"));
+            c
+        }
+        ProviderId::Antigravity => {
+            let mut c = tokio::process::Command::new(find_antigravity(env).context("Antigravity CLI no está instalado")?);
+            c.arg("login");
             c
         }
         _ => {
@@ -116,6 +121,13 @@ async fn ollama(env: &Env, tell: &impl Fn(SignInStep)) -> Result<()> {
             return Ok(());
         }
     }
+}
+
+pub async fn antigravity(env: &Env) -> Option<Account> {
+    let mut cmd = tokio::process::Command::new(find_antigravity(env)?);
+    cmd.args(["login", "--status"]).current_dir(std::env::temp_dir()).stdin(Stdio::null()).kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(10), cmd.output()).await.ok()?.ok()?;
+    Some(Account { signed: out.status.success(), expires: None })
 }
 
 async fn me(url: &str) -> Result<(bool, Option<String>)> {

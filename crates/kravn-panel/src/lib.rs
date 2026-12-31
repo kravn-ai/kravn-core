@@ -8,7 +8,7 @@ use kravn_say::{self as say, say};
 use std::cell::RefCell;
 
 use compose::Trigger;
-use kravn_protocol::{ASIDE, Account, Action, Attachment, ChatInfo, Command, Decision, Event, Hit, Limit, Mode, ModelInfo, Open, Outcome, Outside, ProviderId, ProviderStatus, Request, SignInStep, TaskStatus};
+use kravn_protocol::{ASIDE, Account, Action, Attachment, ChatInfo, Command, Decision, Event, Hit, Mode, ModelInfo, Open, Outcome, Outside, Plan, ProviderId, ProviderStatus, Request, SignInStep, TaskStatus};
 use leptos::prelude::*;
 use state::{Asked, Body, ChatState, Item, Kind};
 use wasm_bindgen::prelude::*;
@@ -71,6 +71,7 @@ fn provider_name(p: ProviderId) -> &'static str {
     match p {
         ProviderId::Claude => "Claude Code",
         ProviderId::Codex => "Codex",
+        ProviderId::Antigravity => "Google Antigravity",
         ProviderId::Ollama => "Ollama · local",
     }
 }
@@ -131,6 +132,7 @@ enum Menu {
     Add,
     Model,
     Mode,
+    Plans,
     Usage,
 }
 
@@ -151,6 +153,7 @@ mod icon {
     }
     pub const PLUS: &str = svg!("M8 3v10M3 8h10");
     pub const AGENTS: &str = svg!("M8 5.500V3M5.500 8.500h.01M10.500 8.500h.01M3 5.500h10v6.500H3zM1.500 8v2M14.500 8v2");
+    pub const MONEY: &str = svg!("M8 2v12M11 5.200C11 4.100 9.700 3.500 8 3.500S5 4.200 5 5.700 6.300 7.700 8 8s3 .8 3 2.300-1.300 2.200-3 2.200-3-.6-3-1.700");
     pub const UP: &str = svg!("M8 13V3M4 7l4-4 4 4");
     pub const STOP: &str = svg!("M5 5h6v6H5z");
     pub const HAND: &str = svg!("M5 8.5V4a1 1 0 0 1 2 0v3.5V3a1 1 0 0 1 2 0v4.5V4a1 1 0 0 1 2 0v5.5c0 2.5-1.5 4-3.7 4-1.8 0-2.7-.8-3.6-2.4L2.6 9a.9.9 0 0 1 1.5-1L5 9");
@@ -242,6 +245,7 @@ fn account_name(p: ProviderId) -> &'static str {
     match p {
         ProviderId::Claude => "Claude",
         ProviderId::Codex => "ChatGPT",
+        ProviderId::Antigravity => "Google Antigravity",
         ProviderId::Ollama => "Ollama",
     }
 }
@@ -314,7 +318,7 @@ fn App() -> impl IntoView {
     let picked = RwSignal::new(None::<(String, i32, i32)>);
     // La que se usa para que GPT sugiera el próximo mensaje. Claude lo hace solo.
     let guess = RwSignal::new(None::<(String, String)>);
-    let limits = RwSignal::new(Vec::<(ProviderId, Vec<Limit>)>::new());
+    let plans = RwSignal::new(Vec::<Plan>::new());
     let isolate = RwSignal::new(on("isolate") && !folderless());
     // No se guarda: cada conversación empieza sin usar la computadora.
     let computer = RwSignal::new(false);
@@ -428,6 +432,7 @@ fn App() -> impl IntoView {
                     if *step == SignInStep::Done {
                         providers.update(|all| all.iter_mut().filter(|p| p.provider == *provider).for_each(|p| p.account = Some(Account { signed: true, expires: None })));
                         signing.set(None);
+                        plans.update(|all| all.retain(|p| p.provider != *provider));
                         // Con otra cuenta hay que abrir los programas de nuevo, salvo que haya un pedido por repetir.
                         if blocked.with_untracked(Option::is_none) {
                             post(r#"{"type":"restart"}"#);
@@ -501,9 +506,16 @@ fn App() -> impl IntoView {
                     return;
                 }
                 Event::Limits { provider, limits: new } => {
-                    limits.update(|all| {
-                        all.retain(|(p, _)| p != provider);
-                        all.push((*provider, new.clone()));
+                    plans.update(|all| match all.iter_mut().find(|p| p.provider == *provider) {
+                        Some(p) => (p.limits, p.reason) = (new.clone(), None),
+                        None => all.push(Plan { provider: *provider, name: None, limits: new.clone(), extra: None, reason: None }),
+                    });
+                    return;
+                }
+                Event::Plan { plan } => {
+                    plans.update(|all| {
+                        all.retain(|p| p.provider != plan.provider);
+                        all.push(plan.clone());
                     });
                     return;
                 }
@@ -737,6 +749,12 @@ fn App() -> impl IntoView {
             on_cleanup(move || clock.clear());
         }
     });
+    // Las cuentas pagas que se pueden usar, y si tienen la sesión iniciada.
+    let paid = Memo::new(move |_| {
+        let known = plans.with(|all| all.iter().map(|p| p.provider).collect::<Vec<_>>());
+        providers.with(|all| compose::paid(all, &known))
+    });
+    Effect::new(move |_| if menu.get() == Some(Menu::Plans) { request(&Request::ListPlans) });
     let agents = Memo::new(move |_| state.with(ChatState::agents));
     let working = move || agents.with(|a| a.iter().filter(|a| !a.done).count());
     // Va a la línea del agente y la abre.
@@ -1511,6 +1529,28 @@ fn App() -> impl IntoView {
                     </div>
                 </div>
             </Show>
+            <Show when=move || menu.get() == Some(Menu::Plans)>
+                <div class="menu" role="menu" aria-label=say("Consumo de tus planes")>
+                    <div class="scroll">
+                        {move || paid.get().into_iter().map(|(who, signed)| {
+                            let plan = plans.with(|all| all.iter().find(|p| p.provider == who).cloned());
+                            let title = match plan.as_ref().and_then(|p| p.name.as_ref()).filter(|_| signed) {
+                                Some(name) => format!("{} · {name}", account_name(who)),
+                                None => account_name(who).into(),
+                            };
+                            view! {
+                                <h2 class="line"><span>{title}</span>{(!signed).then(|| view! {
+                                    <button class="link" on:click=move |_| { menu.set(None); sign_in(who, false) }>{say("Iniciar sesión")}</button>
+                                })}</h2>
+                                {signed.then(|| match plan {
+                                    Some(plan) => view! { <Spent plan/> }.into_any(),
+                                    None => view! { <p class="note" role="status">{say("Consultando…")}</p> }.into_any(),
+                                })}
+                            }
+                        }).collect_view()}
+                    </div>
+                </div>
+            </Show>
             <Show when=move || menu.get() == Some(Menu::Usage)>
                 <div class="menu usage" role="menu" aria-label=say("Uso")>
                     <h2>{say("Memoria de la conversación")}</h2>
@@ -1521,11 +1561,10 @@ fn App() -> impl IntoView {
                         <span class="label">{say("Resumir lo hablado")}<small>{say("Libera lugar para seguir en la misma conversación")}</small></span>
                     </button>
                     {move || {
-                        let now = (js_sys::Date::now() / 1000.0) as u64;
                         let own = model.get().map(|m| m.provider);
-                        limits.get().into_iter().filter(|(p, _)| Some(*p) == own).map(|(p, all)| view! {
-                            <h2>{say(&format!("Tu plan · {}", provider_name(p)))}</h2>
-                            {all.into_iter().map(|l| view! { <Meter name=say(&l.name) percent=l.percent note=l.resets.map_or(String::new(), |r| say(&format!("se renueva {}", compose::until(r.saturating_sub(now)))))/> }).collect_view()}
+                        plans.get().into_iter().filter(|p| Some(p.provider) == own && !p.limits.is_empty()).map(|p| view! {
+                            <h2>{say(&format!("Tu plan · {}", provider_name(p.provider)))}</h2>
+                            <Spent plan=p/>
                         }).collect_view()
                     }}
                 </div>
@@ -1549,7 +1588,7 @@ fn App() -> impl IntoView {
                                 }
                             }).collect_view()}
                         }).collect_view()}
-                        <Show when=move || providers.with(|p| p.len() < 3)><p class="note">{say("Buscando más modelos…")}</p></Show>
+                        <Show when=move || providers.with(|p| p.len() < 4)><p class="note">{say("Buscando más modelos…")}</p></Show>
                     </div>
                     {move || model.get().filter(|m| !m.efforts.is_empty()).map(|m| {
                         let auto = m.default_effort.as_deref().map_or(say("automático"), |e| say(&format!("{}, de fábrica", effort_name(e).to_lowercase())));
@@ -1637,6 +1676,10 @@ fn App() -> impl IntoView {
                         aria-expanded=move || (menu.get() == Some(Menu::Agents)).to_string() on:click=move |_| toggle(Menu::Agents)>
                         <span inner_html=icon::AGENTS></span>{move || Some(working()).filter(|n| *n > 0)}
                     </button>
+                    <Show when=move || paid.with(|p| !p.is_empty())>
+                        <button class="pill" title=say("Consumo de tus planes") aria-label=say("Consumo de tus planes") aria-expanded=move || (menu.get() == Some(Menu::Plans)).to_string()
+                            on:click=move |_| toggle(Menu::Plans) inner_html=icon::MONEY></button>
+                    </Show>
                     {move || editor.get().map(|a| view! {
                         <button class="pill context" class:off=move || !use_editor.get() aria-pressed=move || use_editor.get().to_string()
                             title=say("Incluir el archivo abierto y la selección") on:click=move |_| use_editor.update(|u| *u = !*u)>
@@ -1685,6 +1728,22 @@ fn Working(state: RwSignal<ChatState>) -> impl IntoView {
     };
     // A un lector de pantalla no se le repite cada segundo.
     view! { <div class="step working"><span class="unseen" role="status">{say("Trabajando…")}</span><span aria-hidden="true">{text}</span></div> }
+}
+
+/// Lo consumido de un plan.
+#[component]
+fn Spent(plan: Plan) -> impl IntoView {
+    let now = (js_sys::Date::now() / 1000.0) as u64;
+    let note = match plan.reason {
+        Some(r) => Some(say(&r)),
+        None if plan.limits.is_empty() && plan.extra.is_none() => Some(say("Esta cuenta no tiene un plan con límites: paga por lo que usa")),
+        None => None,
+    };
+    view! {
+        {note.map(|n| view! { <p class="note">{n}</p> })}
+        {plan.limits.into_iter().map(|l| view! { <Meter name=say(&l.name) percent=l.percent note=l.resets.map_or(String::new(), |r| say(&format!("se renueva {}", compose::until(r.saturating_sub(now)))))/> }).collect_view()}
+        {plan.extra.map(|(name, value)| view! { <div class="meter"><div class="line"><span>{say(&name)}</span><span class="value">{value}</span></div></div> })}
+    }
 }
 
 #[component]

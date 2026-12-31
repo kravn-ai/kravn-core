@@ -350,6 +350,22 @@ async fn a_request_says_which_other_sessions_are_open() {
     assert_eq!(ours, [("c", "Rutas", false)]);
 }
 
+#[tokio::test]
+async fn every_paid_plan_is_shown_without_opening_a_conversation() {
+    let (dir, mut hub, mut rx) = setup();
+    support::fake(dir.path(), "codex", "codex", &dir.path().join("log"));
+    support::fake(dir.path(), "agy", "agy", &dir.path().join("log"));
+    hub.handle(Request::ListPlans);
+    let mut plans = vec![];
+    while plans.len() < 3 {
+        if let Event::Plan { plan } = next(&mut rx).await { plans.push((plan.name.unwrap_or_default(), plan.limits[0].name.clone(), plan.limits[0].percent)); }
+    }
+    plans.sort();
+    assert_eq!(plans, [(String::new(), "Semana".into(), 25), ("Max".into(), "Semana".into(), 14), ("Plus".into(), "5 horas".into(), 7)]);
+    let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+    assert!(!log.contains(r#""type": "user""#) && !log.contains("turn/start") && !log.contains("thread/start"), "{log}");
+}
+
 /// Un Ollama de mentira con los modelos que diga `models`.
 async fn ollama(models: Arc<Mutex<Vec<&'static str>>>) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

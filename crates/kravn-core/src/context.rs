@@ -26,7 +26,7 @@ const SKILL_CHARS: usize = 250;
 /// Letras de reglas que se mandan enteras. Un modelo local tiene mucho menos lugar.
 fn budget(reader: Reader) -> usize {
     match reader {
-        Reader::Claude | Reader::Codex => 60_000,
+        Reader::Claude | Reader::Codex | Reader::Antigravity => 60_000,
         Reader::Engine | Reader::Chat => 16_000,
     }
 }
@@ -37,6 +37,7 @@ pub fn build(home: &Path, cwd: &Path, provider: ProviderId, model: &str, reader:
     let mcp = mcp::collect(home, cwd, reader);
     let native: &[&str] = match reader {
         Reader::Claude => &["Claude"],
+        Reader::Antigravity => &["Antigravity", "Compartida"],
         _ => &["Codex", "Compartida"],
     };
     let skills = if reader == Reader::Chat { vec![] } else { skills::offered(home, cwd, native) };
@@ -114,6 +115,7 @@ fn share(reader: Reader) -> String {
     let open = match reader {
         Reader::Claude => "abrí un agente para cada una con tu herramienta `Agent`, todas en la misma respuesta y en segundo plano",
         Reader::Codex => "abrí un agente para cada una con `spawn_agent`, una atrás de la otra y sin esperar entre medio",
+        Reader::Antigravity => "abrí un agente para cada una con `invoke_subagent`, una atrás de la otra y sin esperar entre medio",
         // Un modelo local ya ocupa la máquina: otro a la vez lo haría más lento.
         Reader::Engine | Reader::Chat => "",
     };
@@ -206,7 +208,7 @@ mod tests {
         put(&repo, ".kravn/rules/b.md", "---\npaths: \"*.sql\"\n---\nmayúsculas");
         put(&repo, ".kravn/skills/s/SKILL.md", "---\ndescription: hace algo\n---\nx");
         put(&repo, ".kravn/mcp.json", r#"{"mcpServers":{"m":{"command":"m"}}}"#);
-        for (provider, reader) in [(ProviderId::Claude, Reader::Claude), (ProviderId::Codex, Reader::Codex), (ProviderId::Ollama, Reader::Engine)] {
+        for (provider, reader) in [(ProviderId::Claude, Reader::Claude), (ProviderId::Codex, Reader::Codex), (ProviderId::Antigravity, Reader::Antigravity), (ProviderId::Ollama, Reader::Engine)] {
             let c = build(home.path(), &repo, provider, "x", reader);
             assert!(c.text.contains("hablá en verso") && c.text.contains("- s: hace algo (`") && c.text.contains("# Memoria del proyecto"), "{}", c.text);
             assert!(c.text.contains("antes de tocar *.sql") && !c.text.contains("mayúsculas"), "{}", c.text);

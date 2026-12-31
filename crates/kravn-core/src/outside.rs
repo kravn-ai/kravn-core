@@ -59,7 +59,7 @@ pub fn read(home: &Path, cwd: &Path, root: &Path, provider: ProviderId, id: &str
             let parsed = codex(&path)?;
             (path, parsed)
         }
-        ProviderId::Ollama => bail!(missing),
+        ProviderId::Antigravity | ProviderId::Ollama => bail!(missing),
     };
     if parsed.entries.is_empty() {
         bail!("Esa sesión no tiene mensajes");

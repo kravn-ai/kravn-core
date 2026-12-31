@@ -98,7 +98,7 @@ struct Found {
 
 impl Found {
     fn add(&mut self, name: &str, source: &'static str, link: Option<Link>) {
-        let native = matches!((self.reader, source), (Reader::Claude, "Claude") | (Reader::Codex, "Codex"));
+        let native = matches!((self.reader, source), (Reader::Claude, "Claude") | (Reader::Codex, "Codex") | (Reader::Antigravity, "Antigravity"));
         let name = clean(name);
         let server = link.map(|link| Server { name: name.clone(), source, native, link });
         self.all.push((name, native, server));
@@ -266,6 +266,27 @@ pub fn for_claude(servers: &[Server]) -> std::io::Result<Option<tempfile::NamedT
     let file = tempfile::Builder::new().prefix("kravn-").suffix(".json").tempfile()?;
     std::fs::write(file.path(), json!({"mcpServers": servers}).to_string())?;
     Ok(Some(file))
+}
+
+/// Un programa que tiene que arrancar en su carpeta, para quien no la sabe pedir.
+fn placed(command: &str, args: &[String], cwd: &str) -> std::io::Result<(String, Vec<String>)> {
+    let (first, start) = if cfg!(windows) { (crate::place::program().map_err(std::io::Error::other)?.display().to_string(), vec!["in", cwd, command]) } else { ("/bin/sh".into(), vec!["-c", "cd \"$0\" && exec \"$@\"", cwd, command]) };
+    Ok((first, start.into_iter().map(Into::into).chain(args.iter().cloned()).collect()))
+}
+
+/// Lo que le falta a Antigravity, para `mcpServers` de Agent Client Protocol.
+pub fn for_acp(servers: &[Server]) -> std::io::Result<Vec<Value>> {
+    let pairs = |m: &BTreeMap<String, String>| m.iter().map(|(k, v)| json!({"name": k, "value": v})).collect::<Vec<_>>();
+    servers.iter().filter(|s| !s.native).map(|s| Ok(match &s.link {
+        Link::Program { command, args, env, cwd } => {
+            let (command, args) = match cwd {
+                Some(cwd) => placed(command, args, cwd)?,
+                None => (command.clone(), args.clone()),
+            };
+            json!({"name": s.name, "command": command, "args": args, "env": pairs(env)})
+        }
+        Link::Url { url, headers, sse } => json!({"type": if *sse { "sse" } else { "http" }, "name": s.name, "url": url, "headers": pairs(headers)}),
+    })).collect()
 }
 
 /// Lo que le falta a Codex, para `config.mcp_servers`.

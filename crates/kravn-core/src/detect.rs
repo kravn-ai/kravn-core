@@ -119,6 +119,11 @@ fn codex_bin() -> String {
     format!("bin/{OS}-{ARCH}/codex{EXE_SUFFIX}")
 }
 
+/// Antigravity CLI. La app de escritorio sola no alcanza: no trae el programa que otros pueden usar.
+pub fn find_antigravity(env: &Env) -> Option<PathBuf> {
+    env.find("agy").or_else(|| Some(env.home.join("AppData/Local/agy/bin/agy.exe")).filter(|p| cfg!(windows) && p.is_file()))
+}
+
 pub fn find_codex(env: &Env) -> Option<PathBuf> {
     env.find("codex").or_else(|| {
         env.extensions("openai.chatgpt-").into_iter().map(|d| d.join(codex_bin())).find(|p| p.is_file())
@@ -142,7 +147,7 @@ fn text(v: &Value) -> String {
 }
 
 /// Envía `messages` y devuelve las respuestas para las que `pick` da un valor, hasta juntar `n`.
-async fn query(mut cmd: tokio::process::Command, messages: Vec<Value>, n: usize, pick: impl Fn(&Value) -> bool) -> Result<Vec<Value>> {
+pub(crate) async fn query(mut cmd: tokio::process::Command, messages: Vec<Value>, n: usize, pick: impl Fn(&Value) -> bool) -> Result<Vec<Value>> {
     let run = async {
         let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn()?;
         let mut stdin = child.stdin.take().context("sin stdin")?;
@@ -275,6 +280,45 @@ async fn ask_codex(mut cmd: tokio::process::Command, cwd: &Path, account: &mut O
     Ok((models, commands))
 }
 
+pub async fn antigravity(env: &Env, cwd: &Path) -> ProviderStatus {
+    let id = ProviderId::Antigravity;
+    let Some(bin) = find_antigravity(env) else { return missing(id, "Antigravity CLI no está instalado") };
+    let mut cmd = tokio::process::Command::new(bin);
+    // En otra carpeta: solo hace falta la lista de la cuenta.
+    cmd.arg("models").current_dir(std::env::temp_dir()).stdin(Stdio::null()).kill_on_drop(true);
+    let (said, account) = tokio::join!(tokio::time::timeout(PROGRAM_LIMIT, cmd.output()), crate::login::antigravity(env));
+    let models = said.ok().and_then(Result::ok).map_or(vec![], |o| parse_antigravity(&String::from_utf8_lossy(&o.stdout)));
+    let status = if models.is_empty() {
+        missing(id, "Antigravity no informó modelos. Revisá que hayas iniciado sesión")
+    } else {
+        let mut commands = crate::skills::scan(&env.home, cwd);
+        commands.retain(|c| c.source == "Antigravity");
+        available(id, models, commands)
+    };
+    ProviderStatus { account, ..status }
+}
+
+/// "gemini-pro-high⇥Gemini Pro (High)": un renglón por nivel de esfuerzo, con el de fábrica primero.
+fn parse_antigravity(said: &str) -> Vec<ModelInfo> {
+    const LEVELS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+    let mut all: Vec<ModelInfo> = vec![];
+    for (id, label) in said.lines().filter_map(|l| l.split_once('\t')).map(|(i, l)| (i.trim(), l.trim())) {
+        let level = id.rsplit_once('-').filter(|(_, e)| LEVELS.contains(e) && label.ends_with(')'));
+        let (base, name) = level.map_or((id, label), |(b, _)| (b, label.rsplit_once(" (").map_or(label, |l| l.0)));
+        if !all.iter().any(|m| m.id == base) {
+            all.push(ModelInfo {
+                provider: ProviderId::Antigravity, id: base.into(), label: name.into(), tools: true, images: true, efforts: vec![],
+                default_effort: level.map(|l| l.1.into()), ultracode: false, small: false,
+            });
+        }
+        if let (Some(m), Some((_, e))) = (all.iter_mut().find(|m| m.id == base), level) {
+            m.efforts.push(e.into());
+            m.efforts.sort_by_key(|e| LEVELS.iter().position(|l| l == e));
+        }
+    }
+    all
+}
+
 pub async fn ollama(env: &Env, engine: &Path, home: &Path, cwd: &Path) -> ProviderStatus {
     let id = ProviderId::Ollama;
     let mut cmd = tokio::process::Command::new(engine);
@@ -396,6 +440,13 @@ fn billions(size: &Value) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_model_of_antigravity_is_listed_once_with_its_levels() {
+        let all = parse_antigravity("Aviso\ngemini-pro-high\tGemini Pro (High)\ngemini-pro-xhigh\tGemini Pro (XHigh)\ngemini-pro-low\tGemini Pro (Low)\nclaude-opus-thinking\tClaude Opus (Thinking)\n");
+        let seen: Vec<_> = all.iter().map(|m| (m.id.as_str(), m.label.as_str(), m.efforts.join(" "), m.default_effort.as_deref())).collect();
+        assert_eq!(seen, [("gemini-pro", "Gemini Pro", "low high xhigh".into(), Some("high")), ("claude-opus-thinking", "Claude Opus (Thinking)", String::new(), None)]);
+    }
     use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
 

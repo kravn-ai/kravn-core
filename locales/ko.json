@@ -501,5 +501,18 @@
  "No se pudo instalar la versión {} de Kravn. Probá más tarde.": "Kravn {}을(를) 설치하지 못했습니다. 나중에 다시 시도하세요.",
  "Abriendo el navegador…": "브라우저를 여는 중…",
  "No se pudo abrir la página para iniciar sesión": "로그인 페이지를 열 수 없습니다",
- "Aviso: el sistema no deja aislar los comandos de GPT y los modelos locales, y algunos van a fallar. Instalá `bubblewrap` y, en Ubuntu, su perfil de AppArmor.": "알림: 시스템이 GPT와 로컬 모델의 명령 격리를 허용하지 않아 일부 명령이 실패합니다. `bubblewrap`을 설치하고, Ubuntu에서는 AppArmor 프로필도 설치하세요."
+ "Aviso: el sistema no deja aislar los comandos de GPT y los modelos locales, y algunos van a fallar. Instalá `bubblewrap` y, en Ubuntu, su perfil de AppArmor.": "알림: 시스템이 GPT와 로컬 모델의 명령 격리를 허용하지 않아 일부 명령이 실패합니다. `bubblewrap`을 설치하고, Ubuntu에서는 AppArmor 프로필도 설치하세요.",
+ "Consumo de tus planes": "요금제 사용량",
+ "Consultando…": "확인 중…",
+ "Esta cuenta no tiene un plan con límites: paga por lo que usa": "이 계정에는 한도가 있는 요금제가 없습니다. 사용한 만큼 지불합니다",
+ "No se pudo consultar. Probá de nuevo en un rato": "확인하지 못했습니다. 잠시 후 다시 시도하세요",
+ "Actualizá Claude Code para ver lo consumido": "사용량을 보려면 Claude Code를 업데이트하세요",
+ "Uso adicional": "추가 사용량",
+ "Créditos disponibles": "사용 가능한 크레딧",
+ "Antigravity CLI no está instalado": "Antigravity CLI가 설치되어 있지 않습니다",
+ "Antigravity no informó modelos. Revisá que hayas iniciado sesión": "Antigravity가 모델을 알려 주지 않았습니다. 로그인했는지 확인하세요",
+ "El modelo no quiso responder este pedido": "모델이 이 요청에 답하기를 거부했습니다",
+ "Actualizá Ollama para ver lo consumido": "사용량을 보려면 Ollama를 업데이트하세요",
+ "Últimos 7 días": "최근 7일",
+ "5 horas, {}": "5시간, {}"
 }

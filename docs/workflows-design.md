@@ -48,7 +48,7 @@ order, not the model. It is for:
 The same format as Claude Code, so existing scripts work: `meta`, `agent`, `parallel`,
 `pipeline`, `phase`, `log` and `args`.
 
-- `model` also takes Kravn's names: `claude/sonnet`, `openai/terra`, `ollama/qwen3.6`.
+- `model` also takes Kravn's names: `claude/sonnet`, `openai/terra`, `gemini/helium`, `ollama/qwen3.6`.
   Without a provider, `sonnet`, `opus` and `haiku` are Claude's. Without `model`, the
   conversation's.
 - `agentType` uses the project's and the user's agents. Without it, the agent has only

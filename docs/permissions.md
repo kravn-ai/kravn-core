@@ -18,13 +18,15 @@ the chat says so.
 ## Claude Code's rules, for every model
 
 The permissions (`allow`, `ask`, `deny`) and the hooks in `.claude/settings.json` also
-apply to GPT and local models. From `~/.claude/settings.json` Kravn takes the permissions,
+apply to GPT, Antigravity and local models. From `~/.claude/settings.json` Kravn takes the permissions,
 not the hooks.
 
 They help, but they are not a complete barrier: a command can reach a file in a way the
 rule doesn't recognize. If the rules can't be read, the action is refused.
 
 Only `command` hooks are supported. The text a hook adds may not reach some local models.
+With Antigravity, the hooks for the end of the answer (`Stop`), of an agent (`SubagentStop`)
+and for a summary (`PreCompact`) don't run.
 
 ## Commands in a terminal the user sees
 
@@ -40,6 +42,7 @@ which it only accepts at start: until the next message, Kravn answers its reques
 keeps the policy the response started with, so Kravn answers for it too. Neither skips the
 user's `ask` and `deny` rules.
 
-`guard.rs` translates the rules. Codex and the local engine call `kravn-core hook` at each
+`guard.rs` translates the rules. Codex, Antigravity and the local engine call `kravn-core hook` at each
 step. Kravn adds that hook only to the process it starts and confirms only that hook to
-Codex: it never turns on hooks the user hasn't reviewed.
+Codex: it never turns on hooks the user hasn't reviewed. Antigravity receives it in a temporary
+folder, so the user's own configuration is not touched.

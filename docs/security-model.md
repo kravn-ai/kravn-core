@@ -12,7 +12,7 @@
 
 ## What Kravn doesn't do
 
-- Copy code from the Anthropic or OpenAI extensions, or decompile Claude Code.
+- Copy code from the Anthropic, OpenAI or Google extensions, or decompile Claude Code.
 - Pretend to be another client to unlock models.
 - Turn an official program into a proxy for its models.
 
@@ -23,5 +23,5 @@ or listing it in a store:
 
 - Confirm with Anthropic that this use of Claude Code is allowed, and review the clause
   about competing products.
-- Review the terms of the ChatGPT account.
+- Review the terms of the ChatGPT and Google Antigravity accounts.
 - Keep the license and notices of the Codex engine (Apache 2.0).

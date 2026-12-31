@@ -15,6 +15,7 @@ pub mod os;
 pub mod outside;
 pub mod peers;
 pub mod place;
+pub mod plans;
 pub mod process;
 pub mod providers;
 pub mod rules;

@@ -20,7 +20,7 @@ use crate::peers::{self, Card, Message, Peer};
 use crate::rules::Reader;
 use crate::snapshots::Store;
 use crate::worktree::Copy;
-use crate::providers::{chat_only::ChatOnly, claude::Claude, codex::{Codex, Launch}, Events, Provider, Session, Turn};
+use crate::providers::{antigravity::Antigravity, chat_only::ChatOnly, claude::Claude, codex::{Codex, Launch}, Events, Provider, Session, Turn};
 
 pub struct Hub {
     env: Env,
@@ -79,6 +79,10 @@ impl Hub {
                 let (env, events, dir) = (self.env.clone(), self.events.clone(), cwd.clone());
                 tokio::spawn(async move {
                     events.send(Event::Provider { status: detect::codex(&env, &dir).await })
+                });
+                let (env, events, dir) = (self.env.clone(), self.events.clone(), cwd.clone());
+                tokio::spawn(async move {
+                    events.send(Event::Provider { status: detect::antigravity(&env, &dir).await })
                 });
                 let (env, events, engine, home) = (self.env.clone(), self.events.clone(), self.engine.clone(), self.data.join("engine"));
                 let look = self.look;
@@ -201,6 +205,16 @@ impl Hub {
                         .chain(outside.into_iter().map(|o| Open { chat: None, name: o.name, model: "Claude Code".into(), busy: o.busy, task: String::new() }));
                     let _ = events.send(Event::Sessions { sessions: sessions.collect() });
                 });
+            }
+            Request::ListPlans => {
+                for provider in [ProviderId::Claude, ProviderId::Codex, ProviderId::Antigravity, ProviderId::Ollama] {
+                    let (events, env) = (self.events.clone(), self.env.clone());
+                    tokio::spawn(async move {
+                        if let Some(plan) = crate::plans::read(&env, provider).await {
+                            let _ = events.send(Event::Plan { plan });
+                        }
+                    });
+                }
             }
             Request::ListOutside { cwd } => {
                 let (events, env, cwd) = (self.events.clone(), self.env.clone(), PathBuf::from(cwd));
@@ -371,6 +385,7 @@ pub(crate) fn reader(p: &Provider, provider: ProviderId) -> Reader {
         Provider::Claude(_) => Reader::Claude,
         Provider::Codex(_) if provider == ProviderId::Codex => Reader::Codex,
         Provider::Codex(_) => Reader::Engine,
+        Provider::Antigravity(_) => Reader::Antigravity,
         Provider::ChatOnly(_) => Reader::Chat,
     }
 }
@@ -397,6 +412,10 @@ impl Factory {
                 let bin = detect::find_codex(&self.env).context("Codex no está instalado")?;
                 let launch = Launch { bin, args: vec!["app-server".into()], codex_home: None, model_provider: None };
                 Provider::Codex(Codex::new(launch, events, session))
+            }
+            ProviderId::Antigravity => {
+                let bin = detect::find_antigravity(&self.env).context("Antigravity CLI no está instalado")?;
+                Provider::Antigravity(Box::new(Antigravity::new(bin, self.env.home.clone(), events, session)))
             }
             ProviderId::Ollama if !detect::ollama_has_tools(&self.env.ollama_url, model).await? => {
                 Provider::ChatOnly(ChatOnly::new(self.env.ollama_url.clone(), events))

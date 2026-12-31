@@ -39,7 +39,7 @@ The same format as Claude Code, so existing scripts work: `meta`, `agent`, `para
 `pipeline`, `phase`, `log`, `args` and `setTimeout`. The tool's description has an example
 (`host/flow.txt`).
 
-- `model` takes `claude/sonnet`, `openai/terra` or `ollama/qwen3.6`. Without it, the
+- `model` takes `claude/sonnet`, `openai/terra`, `gemini/helium` or `ollama/qwen3.6`. Without it, the
   conversation's. **A bare `sonnet`, `opus` or `haiku` means the conversation's model if
   that is not Claude**, so a script made for Claude Code runs whole with a local one.
 - `agentType` takes the project's and the user's agents, and a plugin's as `plugin:agent`.

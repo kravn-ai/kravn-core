@@ -17,7 +17,7 @@ use crate::host;
 use crate::process::JsonProcess;
 
 const MODE: &str = "kravn-mode";
-const COMMAND: &str = "Ejecutar comando";
+pub(crate) const COMMAND: &str = "Ejecutar comando";
 
 pub struct Claude {
     bin: PathBuf,
@@ -283,6 +283,15 @@ impl Claude {
 }
 
 /// Si Kravn se abrió desde otra sesión de Claude Code, no heredar su estado.
+/// El nombre de una parte del plan.
+pub(crate) fn window(key: &str) -> String {
+    match key {
+        "five_hour" => "5 horas".into(),
+        "seven_day" => "Semana".into(),
+        k => k.strip_prefix("seven_day_").map_or(k.into(), |m| format!("Semana, {m}")).replace('_', " "),
+    }
+}
+
 pub fn clean_env(cmd: &mut Command) {
     for (k, _) in std::env::vars_os() {
         let k = k.to_string_lossy();
@@ -536,12 +545,7 @@ async fn read_loop(
             }
             "rate_limit_event" => {
                 let limits = v["rate_limit_info"]["unifiedWindows"].as_object().into_iter().flatten().filter_map(|(k, w)| {
-                    let name = match k.as_str() {
-                        "five_hour" => "5 horas".into(),
-                        "seven_day" => "Semana".into(),
-                        k => k.strip_prefix("seven_day_").map_or(k.into(), |m| format!("Semana, {m}")).replace('_', " "),
-                    };
-                    Some(Limit { name, percent: (w["utilization"].as_f64()? * 100.0).round() as u32, resets: w["resetsAt"].as_u64() })
+                    Some(Limit { name: window(k), percent: (w["utilization"].as_f64()? * 100.0).round() as u32, resets: w["resetsAt"].as_u64() })
                 });
                 let limits: Vec<Limit> = limits.collect();
                 if !limits.is_empty() {

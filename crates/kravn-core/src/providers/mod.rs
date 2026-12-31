@@ -1,5 +1,6 @@
 //! Conectores: traducen el protocolo de cada programa a eventos comunes.
 
+pub mod antigravity;
 pub mod chat_only;
 pub mod claude;
 mod cut;
@@ -124,6 +125,7 @@ pub fn clip(output: &str) -> String {
 pub enum Provider {
     Codex(codex::Codex),
     Claude(claude::Claude),
+    Antigravity(Box<antigravity::Antigravity>),
     ChatOnly(chat_only::ChatOnly),
 }
 
@@ -140,6 +142,7 @@ impl Provider {
         match self {
             Provider::Codex(p) => p.send(turn).await,
             Provider::Claude(p) => p.send(turn).await,
+            Provider::Antigravity(p) => p.send(turn).await,
             Provider::ChatOnly(_) if is_compact(&turn.text) => anyhow::bail!("Este modelo no puede resumir la conversación"),
             Provider::ChatOnly(p) => p.send(turn),
         }
@@ -150,6 +153,7 @@ impl Provider {
         match self {
             Provider::Codex(p) => p.steer(text).await,
             Provider::Claude(p) => p.steer(text),
+            Provider::Antigravity(p) => p.steer(text),
             Provider::ChatOnly(_) => false,
         }
     }
@@ -159,6 +163,7 @@ impl Provider {
         match self {
             Provider::Codex(p) => p.decide(id, decision),
             Provider::Claude(p) => p.decide(id, decision),
+            Provider::Antigravity(p) => p.decide(id, decision),
             Provider::ChatOnly(_) => Ok(()),
         }
     }
@@ -168,6 +173,7 @@ impl Provider {
         match self {
             Provider::Codex(p) => p.set_mode(mode),
             Provider::Claude(p) => p.set_mode(mode),
+            Provider::Antigravity(p) => p.set_mode(mode),
             Provider::ChatOnly(_) => Changed { applied: true, settled: vec![] },
         }
     }
@@ -177,6 +183,7 @@ impl Provider {
         match self {
             Provider::Codex(p) => p.answer(id, answers),
             Provider::Claude(p) => p.answer(id, answers),
+            Provider::Antigravity(p) => p.answer(id, answers),
             Provider::ChatOnly(_) => Ok(()),
         }
     }
@@ -185,6 +192,7 @@ impl Provider {
         match self {
             Provider::Codex(p) => p.deny_all(),
             Provider::Claude(p) => p.deny_all(),
+            Provider::Antigravity(p) => p.deny_all(),
             Provider::ChatOnly(_) => {}
         }
     }
@@ -194,6 +202,7 @@ impl Provider {
         match self {
             Provider::Codex(p) => p.stop(),
             Provider::Claude(p) => p.stop(),
+            Provider::Antigravity(p) => p.stop(),
             Provider::ChatOnly(p) => p.stop(),
         }
     }
