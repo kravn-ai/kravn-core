@@ -42,6 +42,7 @@ fn config(t: &Turn) -> Config {
     (t.model.clone(), t.mode, t.effort.clone(), t.ultracode, t.context.computer())
 }
 
+#[derive(Default)]
 struct Shared {
     chat: String,
     alive: bool,
@@ -73,7 +74,7 @@ struct Shared {
 }
 
 /// Cuánto se espera a que siga cuando terminó el último agente.
-const RESUMES: Duration = Duration::from_secs(20);
+const RESUMES: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(20) };
 
 impl Claude {
     pub fn new(bin: PathBuf, home: PathBuf, events: Events, session: Session) -> Self {
@@ -192,21 +193,10 @@ impl Claude {
         let shared = Arc::new(Mutex::new(Shared {
             chat: turn.chat.clone(),
             alive: true,
-            busy: false,
-            pending: HashMap::new(),
-            free: false,
-            stale: false,
             project: turn.guard.as_ref().map_or(turn.cwd.clone(), |g| g.project.clone()),
-            tools: HashMap::new(),
-            used: 0,
-            window: 0,
             cwd: turn.cwd.clone(),
-            compacting: None,
-            signed_out: false,
             home: self.home.clone(),
-            helpers: HashMap::new(),
-            waiting: false,
-            stopped: false,
+            ..Shared::default()
         }));
         tokio::spawn(read_loop(rx, proc.sender(), shared.clone(), self.session.clone(), self.events.clone(), files));
         Ok(Conn { proc, shared, config: config(turn) })
@@ -402,6 +392,7 @@ async fn read_loop(
                 }
             }
             "stream_event" if main => {
+                s.waiting = false;
                 if v["event"]["type"] == "content_block_stop" {
                     let _ = events.send(Event::Text { chat, delta: "\n\n".into() });
                     continue;
@@ -414,6 +405,8 @@ async fn read_loop(
                 }
             }
             "assistant" => {
+                // Siguió solo: desde acá termina con su propio "result", por más que tarde un comando o un permiso.
+                s.waiting &= !main;
                 s.signed_out |= v["error"] == "authentication_failed";
                 let u = &v["message"]["usage"];
                 if main && u.is_object() {
@@ -491,7 +484,10 @@ async fn read_loop(
                 let _ = events.send(super::late(&chat));
             }
             "control_cancel_request" => {
-                s.pending.remove(v["request_id"].as_str().unwrap_or_default());
+                let id = v["request_id"].as_str().unwrap_or_default().to_string();
+                if s.pending.remove(&id).is_some() {
+                    let _ = events.send(Event::Settled { chat, id });
+                }
             }
             "system" if v["subtype"] == "status" && (v["status"] == "compacting" || v["compact_result"].is_string()) => {
                 let done = v["status"] != "compacting";
@@ -566,7 +562,10 @@ async fn read_loop(
                     s.window = w;
                     let _ = events.send(Event::Usage { chat: chat.clone(), used: s.used, window: w });
                 }
-                s.pending.clear();
+                // Los que quedan son de sus agentes, que siguen esperando.
+                if !s.waiting {
+                    s.pending.clear();
+                }
                 if std::mem::take(&mut s.signed_out) {
                     // Este programa ya leyó la sesión vieja: el próximo pedido abre otro.
                     s.alive = false;
@@ -637,5 +636,81 @@ pub(crate) fn describe(name: &str, input: &Value) -> (String, String) {
         "AskUserQuestion" => ("Pregunta".into(), questions(input).into_iter().map(|q| q.text).collect::<Vec<_>>().join("\n")),
         "Read" => (format!("Leer {}", text("file_path")), String::new()),
         _ => (name.into(), serde_json::to_string_pretty(input).unwrap_or_default()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Talk { to: mpsc::UnboundedSender<Value>, events: mpsc::UnboundedReceiver<Event>, shared: Arc<Mutex<Shared>>, _back: mpsc::UnboundedReceiver<Value> }
+
+    /// Contestó y quedó un agente trabajando.
+    fn waiting_for_an_agent() -> Talk {
+        let shared = Arc::new(Mutex::new(Shared { chat: "c".into(), alive: true, busy: true, ..Shared::default() }));
+        shared.lock().unwrap().helpers.insert("a1".into(), Helper::new("a1", "Partes", "Claude", String::new()));
+        let ((to, rx), (back, _back), (out, events)) = (mpsc::unbounded_channel(), mpsc::unbounded_channel(), mpsc::unbounded_channel());
+        tokio::spawn(read_loop(rx, back, shared.clone(), Default::default(), out, vec![]));
+        let talk = Talk { to, events, shared, _back };
+        talk.say(json!({"type": "result"}));
+        talk
+    }
+
+    impl Talk {
+        fn say(&self, v: Value) {
+            self.to.send(v).unwrap();
+        }
+
+        fn ask(&self) {
+            self.say(json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "rm -rf x"}}}));
+        }
+
+        fn agent_ends(&self) {
+            self.say(json!({"type": "system", "subtype": "task_notification", "tool_use_id": "a1", "status": "completed"}));
+        }
+
+        async fn done_in_a_while(&mut self) -> bool {
+            tokio::time::sleep(RESUMES * 3).await;
+            std::iter::from_fn(|| self.events.try_recv().ok()).any(|e| matches!(e, Event::Done { .. }))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_permission_can_wait_after_the_model_went_on() {
+        let mut t = waiting_for_an_agent();
+        t.say(json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": "rm -rf x"}}]}}));
+        t.agent_ends();
+        t.ask();
+        assert!(!t.done_in_a_while().await, "se dio por terminada esperando un permiso");
+        assert!(t.shared.lock().unwrap().pending.contains_key("r1"));
+        t.say(json!({"type": "result"}));
+        assert!(t.done_in_a_while().await);
+    }
+
+    #[tokio::test]
+    async fn it_ends_if_nothing_else_happens_after_the_last_agent() {
+        let mut t = waiting_for_an_agent();
+        t.agent_ends();
+        assert!(t.done_in_a_while().await);
+    }
+
+    #[tokio::test]
+    async fn the_permission_of_an_agent_outlives_the_answer() {
+        let mut t = waiting_for_an_agent();
+        t.ask();
+        t.say(json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Sigue el agente."}]}}));
+        t.say(json!({"type": "result"}));
+        assert!(!t.done_in_a_while().await);
+        assert!(t.shared.lock().unwrap().pending.contains_key("r1"), "contestarlo ya no haría nada");
+    }
+
+    #[tokio::test]
+    async fn a_permission_that_is_withdrawn_leaves_the_screen() {
+        let mut t = waiting_for_an_agent();
+        t.ask();
+        t.say(json!({"type": "control_cancel_request", "request_id": "r1"}));
+        tokio::time::sleep(RESUMES).await;
+        let settled = std::iter::from_fn(|| t.events.try_recv().ok()).any(|e| matches!(e, Event::Settled { id, .. } if id == "r1"));
+        assert!(settled, "el cartel queda aunque ya no sirva");
     }
 }
