@@ -10,6 +10,7 @@ use crate::skills::{entries, field, roots, split, top};
 pub enum Reader {
     Claude,
     Codex,
+    Antigravity,
     /// Motor incluido, para modelos locales con herramientas.
     Engine,
     /// Modelo local sin herramientas: no puede abrir archivos.
@@ -47,6 +48,7 @@ pub fn collect(home: &Path, cwd: &Path, reader: Reader) -> Vec<Rule> {
                 Reader::Claude if *name == "AGENTS.md" => root == cwd && !has_claude,
                 Reader::Claude => name.contains("CLAUDE"),
                 Reader::Codex => name.contains("AGENTS"),
+                Reader::Antigravity => name.contains("GEMINI") || *name == "AGENTS.md",
                 Reader::Engine => !own && *name == "AGENTS.md",
                 Reader::Chat => false,
             };

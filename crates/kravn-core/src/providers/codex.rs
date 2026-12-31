@@ -122,7 +122,7 @@ impl Shared {
 }
 
 /// `true` si el archivo está en la carpeta, sin seguir enlaces hacia afuera, y no es configuración.
-fn inside(cwd: &Path, path: &Path) -> bool {
+pub(crate) fn inside(cwd: &Path, path: &Path) -> bool {
     use std::path::Component;
     let path = cwd.join(path);
     let private = |c: Component| matches!(c, Component::ParentDir) || [".git", ".codex", ".agents", ".claude", ".kravn"].iter().any(|n| c.as_os_str().eq_ignore_ascii_case(n));
@@ -678,7 +678,8 @@ fn signed_out(error: &Value) -> bool {
     info == "unauthorized" || info.as_object().is_some_and(|o| o.values().any(|v| v["httpStatusCode"] == 401))
 }
 
-fn limits(r: &Value, events: &Events) {
+/// Las partes del plan, con lo consumido.
+pub(crate) fn windows(r: &Value) -> Vec<Limit> {
     let one = |w: &Value| {
         let name = match w["windowDurationMins"].as_u64() {
             Some(m) if m >= 10_000 => "Semana".into(),
@@ -688,7 +689,11 @@ fn limits(r: &Value, events: &Events) {
         };
         Some(Limit { name, percent: w["usedPercent"].as_f64()? as u32, resets: w["resetsAt"].as_u64() })
     };
-    let limits: Vec<Limit> = ["primary", "secondary"].iter().filter_map(|k| one(&r[k])).collect();
+    ["primary", "secondary"].iter().filter_map(|k| one(&r[k])).collect()
+}
+
+fn limits(r: &Value, events: &Events) {
+    let limits = windows(r);
     if !limits.is_empty() {
         let _ = events.send(Event::Limits { provider: ProviderId::Codex, limits });
     }

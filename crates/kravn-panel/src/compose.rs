@@ -3,7 +3,7 @@
 use kravn_say::say;
 use std::collections::HashSet;
 
-use kravn_protocol::{Command, ModelInfo, ProviderStatus};
+use kravn_protocol::{Command, ModelInfo, ProviderId, ProviderStatus};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Trigger {
@@ -32,6 +32,19 @@ pub fn catalog(model: Option<&ModelInfo>, providers: &[ProviderStatus], disk: &[
     // Una copia editada en `.kravn` reemplaza a la original del programa.
     let edited = disk.iter().filter(|c| c.inject).cloned();
     edited.chain(native).chain(others).filter(|c| seen.insert(c.name.clone())).collect()
+}
+
+/// Las cuentas que pueden costar plata, y si tienen la sesión iniciada. De Ollama solo cuesta la nube.
+/// `known`: de cuáles ya se sabe el consumo.
+pub fn paid(providers: &[ProviderStatus], known: &[ProviderId]) -> Vec<(ProviderId, bool)> {
+    let costs = |p: &&ProviderStatus| match p.provider {
+        ProviderId::Ollama => known.contains(&p.provider) || p.account.is_some() && p.models.iter().any(|m| m.id.ends_with("cloud")),
+        _ => p.available || p.account.is_some(),
+    };
+    [ProviderId::Claude, ProviderId::Codex, ProviderId::Antigravity, ProviderId::Ollama].iter()
+        .filter_map(|id| providers.iter().filter(costs).find(|p| p.provider == *id))
+        .map(|p| (p.provider, p.account.as_ref().is_none_or(|a| a.signed)))
+        .collect()
 }
 
 /// Primero los que empiezan igual (con o sin el nombre del plugin), después los que contienen el texto.
@@ -112,6 +125,19 @@ pub fn invoked(all: &[Command], text: &str) -> Option<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_accounts_that_cost_money_are_paid() {
+        use kravn_protocol::Account;
+        let model = |id: &str| ModelInfo { provider: ProviderId::Ollama, id: id.into(), label: String::new(), tools: true, images: false, efforts: vec![], default_effort: None, ultracode: false, small: false };
+        let of = |provider, available, signed: Option<bool>, models| ProviderStatus { provider, available, reason: None, models, commands: vec![], account: signed.map(|signed| Account { signed, expires: None }) };
+        let local = of(ProviderId::Ollama, true, Some(true), vec![model("qwen")]);
+        let all = [local.clone(), of(ProviderId::Antigravity, true, Some(true), vec![]), of(ProviderId::Codex, false, None, vec![]), of(ProviderId::Claude, false, Some(false), vec![])];
+        assert_eq!(paid(&all, &[]), [(ProviderId::Claude, false), (ProviderId::Antigravity, true)]);
+        assert_eq!(paid(&[local.clone()], &[ProviderId::Ollama]), [(ProviderId::Ollama, true)]);
+        assert_eq!(paid(&[of(ProviderId::Ollama, true, Some(true), vec![model("glm:cloud")])], &[]), [(ProviderId::Ollama, true)]);
+        assert_eq!(paid(&[local], &[]), []);
+    }
 
     #[test]
     fn times_are_readable() {

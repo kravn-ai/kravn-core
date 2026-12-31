@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub enum ProviderId {
     Claude,
     Codex,
+    Antigravity,
     Ollama,
 }
 
@@ -167,6 +168,8 @@ pub enum Request {
     SearchChats { cwd: String, query: String },
     /// Las otras sesiones abiertas en el proyecto. `chat`: la que pregunta.
     ListSessions { cwd: String, chat: String },
+    /// Lo consumido de cada plan pago. Contesta con un `Plan` por programa.
+    ListPlans,
     /// Termina con la copia separada: lleva sus cambios al proyecto o los descarta.
     Merge { cwd: String, chat: String, discard: bool },
     /// Se cerró el editor: terminar lo que esté en curso y salir.
@@ -271,6 +274,18 @@ pub struct Limit {
     pub percent: u32,
     /// Segundos desde 1970.
     pub resets: Option<u64>,
+}
+
+/// El plan pago de una cuenta y lo consumido. Sin límites ni `reason`: paga por lo que usa.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Plan {
+    pub provider: ProviderId,
+    pub name: Option<String>,
+    pub limits: Vec<Limit>,
+    /// Lo que se paga aparte del plan: qué es y cuánto.
+    pub extra: Option<(String, String)>,
+    /// Por qué no se pudo saber.
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -380,6 +395,7 @@ pub enum Event {
     /// Lugar ocupado de la memoria del modelo.
     Usage { chat: String, used: u64, window: u64 },
     Limits { provider: ProviderId, limits: Vec<Limit> },
+    Plan { plan: Plan },
     /// Archivos que cambiaron en un pedido. `before` y `after` identifican las copias.
     Changes { chat: String, before: String, after: String, files: Vec<Change> },
     /// `kept`: los que no se tocaron y por qué.

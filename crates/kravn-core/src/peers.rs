@@ -61,6 +61,7 @@ impl Card {
         let provider = match self.provider {
             ProviderId::Claude => "Claude",
             ProviderId::Codex => "Codex",
+            ProviderId::Antigravity => "Antigravity",
             ProviderId::Ollama => "Ollama",
         };
         format!("{provider} {}", self.model)

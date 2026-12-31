@@ -501,5 +501,18 @@
  "No se pudo instalar la versión {} de Kravn. Probá más tarde.": "无法安装 Kravn {}。请稍后再试。",
  "Abriendo el navegador…": "正在打开浏览器…",
  "No se pudo abrir la página para iniciar sesión": "无法打开登录页面",
- "Aviso: el sistema no deja aislar los comandos de GPT y los modelos locales, y algunos van a fallar. Instalá `bubblewrap` y, en Ubuntu, su perfil de AppArmor.": "提示：系统不允许隔离 GPT 和本地模型的命令，部分命令会失败。请安装 `bubblewrap`，在 Ubuntu 上还需安装它的 AppArmor 配置文件。"
+ "Aviso: el sistema no deja aislar los comandos de GPT y los modelos locales, y algunos van a fallar. Instalá `bubblewrap` y, en Ubuntu, su perfil de AppArmor.": "提示：系统不允许隔离 GPT 和本地模型的命令，部分命令会失败。请安装 `bubblewrap`，在 Ubuntu 上还需安装它的 AppArmor 配置文件。",
+ "Consumo de tus planes": "套餐用量",
+ "Consultando…": "正在查询…",
+ "Esta cuenta no tiene un plan con límites: paga por lo que usa": "此账户没有带限额的套餐：按使用量付费",
+ "No se pudo consultar. Probá de nuevo en un rato": "无法查询。请稍后重试",
+ "Actualizá Claude Code para ver lo consumido": "更新 Claude Code 以查看用量",
+ "Uso adicional": "额外用量",
+ "Créditos disponibles": "可用额度",
+ "Antigravity CLI no está instalado": "未安装 Antigravity CLI",
+ "Antigravity no informó modelos. Revisá que hayas iniciado sesión": "Antigravity 未返回模型。请检查是否已登录",
+ "El modelo no quiso responder este pedido": "模型拒绝回答此请求",
+ "Actualizá Ollama para ver lo consumido": "更新 Ollama 以查看用量",
+ "Últimos 7 días": "最近 7 天",
+ "5 horas, {}": "5 小时，{}"
 }

@@ -18,7 +18,8 @@ new tab with the whole conversation, and the original doesn't change.
 - With another model, it receives the last part and the path to the whole conversation.
 - Kravn suggests saving to memory what matters and isn't in the markdown files.
 
-What you say later in the original session is not added: import it again.
+What you say later in the original session is not added: import it again. Antigravity's sessions
+can't be imported yet.
 
 ## While it works
 
@@ -41,6 +42,7 @@ takes several minutes. It decides; you do not have to ask for it.
 |---|---|---|
 | Claude | Yes, with its own `Agent` tool, in the background | Yes |
 | GPT | Yes, with Codex's agents | Yes |
+| Google Antigravity | Yes, with its own agents | Yes |
 | Local models with tools | No: two at once on the same computer are slower | Yes |
 
 - Each agent has one line in the chat, with its steps inside, while it works.

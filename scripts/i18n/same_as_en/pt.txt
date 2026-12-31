@@ -39,3 +39,6 @@ Workflow «{}»
 Fases: {}
 Modelos: {}
 Por 10 minutos
+Consultando…
+Uso adicional
+5 horas, {}

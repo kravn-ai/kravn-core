@@ -349,8 +349,9 @@ impl Host {
         let (provider, model) = match &agent.model {
             Model::Inherit => (parent.provider, parent.model.clone()),
             Model::Named(ProviderId::Codex, m) => (ProviderId::Codex, self.openai(m, &parent.cwd).await?),
+            Model::Named(ProviderId::Antigravity, m) => (ProviderId::Antigravity, self.gemini(m, &parent.cwd).await?),
             Model::Named(p, m) => (*p, m.clone()),
-            Model::Unknown(m) => bail!("Kravn no conoce el modelo `{m}`. Usá claude/…, openai/… u ollama/… en el archivo del agente"),
+            Model::Unknown(m) => bail!("Kravn no conoce el modelo `{m}`. Usá claude/…, openai/…, gemini/… u ollama/… en el archivo del agente"),
         };
         if provider == ProviderId::Ollama {
             let pull = detect::ollama_pull(&self.factory.env.ollama_url, &model, |status| {
@@ -465,6 +466,17 @@ impl Host {
         }
     }
 
+    /// "pro" → el primer modelo de Antigravity que se llame así.
+    async fn gemini(&self, name: &str, cwd: &Path) -> Result<String> {
+        let status = detect::antigravity(&self.factory.env, cwd).await;
+        if let Some(reason) = status.reason {
+            bail!(reason);
+        }
+        let all: Vec<&str> = status.models.iter().map(|m| m.id.as_str()).collect();
+        let found = all.iter().find(|m| **m == name).or_else(|| all.iter().find(|m| m.contains(name)));
+        found.map(|m| m.to_string()).with_context(|| format!("Antigravity no tiene `{name}` en tu cuenta. Hay: {}", all.join(", ")))
+    }
+
     /// "terra" → el modelo más nuevo de esa familia que tenga la cuenta.
     async fn openai(&self, name: &str, cwd: &Path) -> Result<String> {
         if name.starts_with("gpt-") {
@@ -484,7 +496,7 @@ impl Host {
 fn effort(name: Option<&str>, provider: ProviderId) -> Option<String> {
     match (provider, name?) {
         (ProviderId::Ollama, _) => None,
-        (ProviderId::Codex, "max") => Some("xhigh".into()),
+        (ProviderId::Codex | ProviderId::Antigravity, "max") => Some("xhigh".into()),
         (_, e) => Some(e.into()),
     }
 }
@@ -826,7 +838,7 @@ mod tests {
         let cwd = home.path().join("p");
         std::fs::create_dir_all(cwd.join(".kravn/agents")).unwrap();
         std::fs::write(cwd.join(".kravn/agents/a.md"), "---\nname: a\ndescription: d\nmodel: claude/haiku\ntools: Read, Bash\n---\nSOLO-A").unwrap();
-        std::fs::write(cwd.join(".kravn/agents/g.md"), "---\nname: g\ndescription: d\nmodel: gemini/pro\n---\nx").unwrap();
+        std::fs::write(cwd.join(".kravn/agents/g.md"), "---\nname: g\ndescription: d\nmodel: mistral/x\n---\nx").unwrap();
         let parent = Parent { provider: ProviderId::Codex, model: "gpt".into(), mode: Mode::Ask, cwd: cwd.clone(), project: cwd.clone(), agents: crate::agents::list(home.path(), &cwd) };
         let (events, mut seen) = unbounded_channel();
         let host = Host::start(factory(home.path()), "c".into(), events, Arc::default(), parent, Arc::default(), unbounded_channel().0).unwrap();
@@ -864,7 +876,7 @@ mod tests {
         answer().await;
         assert!(std::fs::read_to_string(home.path().join("log")).unwrap().contains("\"allow\""));
 
-        for (id, agent, expected) in [(5, "g", "gemini/pro"), (6, "nadie", "Hay: a, g")] {
+        for (id, agent, expected) in [(5, "g", "mistral/x"), (6, "nadie", "Hay: a, g")] {
             call(id, "tools/call", json!({"name": TOOL, "arguments": {"agent": agent, "task": "x"}})).await;
             let r = answer().await;
             assert!(r["isError"] == true && r["content"][0]["text"].as_str().unwrap().contains(expected), "{r}");

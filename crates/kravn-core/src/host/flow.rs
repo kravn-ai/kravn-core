@@ -46,6 +46,7 @@ fn prefix(p: ProviderId) -> &'static str {
     match p {
         ProviderId::Claude => "claude",
         ProviderId::Codex => "openai",
+        ProviderId::Antigravity => "gemini",
         ProviderId::Ollama => "ollama",
     }
 }
@@ -201,7 +202,7 @@ impl Host {
             Err(e) => return (n, End::Fatal(format!("{e:#}"))),
         };
         if let Model::Unknown(m) = &agent.model {
-            return (n, End::Fatal(format!("Kravn no conoce el modelo `{m}`. Usá claude/…, openai/… u ollama/…, o ninguno para el de la conversación")));
+            return (n, End::Fatal(format!("Kravn no conoce el modelo `{m}`. Usá claude/…, openai/…, gemini/… u ollama/…, o ninguno para el de la conversación")));
         }
         let provider = provider(&agent.model, &parent);
         if !flow.told.contains(prefix(provider)) && !self.free() {
@@ -251,7 +252,7 @@ fn models(home: &Path, parent: &Parent, script: &Script, code: &str, args: Optio
         }
     }
     // Un modelo que llega por una variable.
-    let re = regex::Regex::new(r#"['"`]((?:claude|openai|ollama)/[\w.:/-]+)['"`]"#).unwrap();
+    let re = regex::Regex::new(r#"['"`]((?:claude|openai|gemini|ollama)/[\w.:/-]+)['"`]"#).unwrap();
     let given = args.map(Value::to_string).unwrap_or_default();
     for c in re.captures_iter(code).chain(re.captures_iter(&given)) {
         add(agents::model(&c[1]), &c[1]);

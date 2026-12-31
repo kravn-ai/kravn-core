@@ -14,13 +14,50 @@ if sys.argv[2:4] == ["auth", "login"]:
     time.sleep(20)
     sys.exit(1)
 if "--mcp-config" in sys.argv: note({"mcp": open(sys.argv[sys.argv.index("--mcp-config") + 1]).read()})
+if kind == "agy":
+    # Habla Agent Client Protocol, como `agy acp`.
+    if sys.argv[2:3] == ["models"]: print("gemini-pro-high\tGemini Pro (High)\ngemini-pro-low\tGemini Pro (Low)"); sys.exit()
+    if sys.argv[2:3] == ["login"]: sys.exit(0 if "--status" in sys.argv else 1)
+    if sys.argv[2:3] == ["usage"]:
+        print(json.dumps({"command": {"data": {"groups": [{"name": "Gemini", "buckets": [{"window": "weekly", "remaining_fraction": 0.75}]}]}}})); sys.exit()
+    asked = None
+    def up(**u): out({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "g1", "update": u}})
+    def end(i, why="end_turn"): out({"jsonrpc": "2.0", "id": i, "result": {"stopReason": why}})
+    for line in sys.stdin:
+        d = json.loads(line); note(d)
+        m, i = d.get("method"), d.get("id")
+        if m == "session/resume" and d["params"]["sessionId"] != "g1": out({"id": i, "error": {"code": -32603, "message": "no existe"}})
+        elif m in ("session/new", "session/resume"): out({"id": i, "result": {"sessionId": "g1"}})
+        elif m == "session/prompt":
+            text = d["params"]["prompt"][-1]["text"].split("\n\nArchivo abierto")[0]
+            if text == "sin cuenta": out({"id": i, "error": {"code": -32000, "message": "Authentication required"}}); continue
+            if text == "morir": sys.exit(1)
+            if text == "permiso":
+                asked = i
+                call = {"toolCallId": "k1", "name": "write_file", "kind": "edit", "status": "pending", "rawInput": {"Path": "a.txt", "Content": "ñ"}, "content": [{"type": "diff", "path": "a.txt", "newText": "ñ"}]}
+                out({"id": "p1", "method": "session/request_permission", "params": {"toolCall": call, "options": [{"optionId": "allow", "kind": "allow_once"}, {"optionId": "deny", "kind": "reject_once"}]}})
+                continue
+            if text == "pregunta":
+                asked = i
+                out({"id": "e1", "method": "elicitation/create", "params": {"message": "?", "requestedSchema": {"properties": {"q1": {"type": "string", "title": "¿Color?", "oneOf": [{"const": "1", "title": "Rojo"}]}}}}})
+                continue
+            if text == "largo": asked = i; continue
+            if asked is not None: end(asked); asked = None
+            for t in ("ho", "la"): up(sessionUpdate="agent_message_chunk", messageId="1", content={"type": "text", "text": t})
+            end(i)
+        elif m == "session/cancel": end(asked, "cancelled"); asked = None
+        elif i in ("p1", "e1") and asked is not None: end(asked); asked = None
+        elif i is not None and m: out({"id": i, "result": {}})
+    sys.exit()
 n = 0
 for line in sys.stdin:
     d = json.loads(line); note(d)
     if kind == "codex":
         m, i = d.get("method"), d.get("id")
         if m == "initialize": out({"id": i, "result": {}})
-        elif m in ("thread/start", "thread/resume"): out({"id": i, "result": {"thread": {"id": "t1"}}})
+        elif m in ("thread/start", "thread/resume"): n = 1; out({"id": i, "result": {"thread": {"id": "t1"}}})
+        elif m == "account/read": out({"id": i, "result": {"account": {"type": "chatgpt"}}})
+        elif m == "account/rateLimits/read" and not n: out({"id": i, "result": {"rateLimits": {"planType": "plus", "primary": {"usedPercent": 7, "windowDurationMins": 300}}}})
         elif m in ("hooks/list", "windowsSandbox/readiness"): out({"id": i, "error": {"message": "no existe"}})
         elif m == "turn/start":
             text = d["params"]["input"][0]["text"]
@@ -95,6 +132,8 @@ for line in sys.stdin:
             out({"type": "stream_event", "session_id": "s1", "parent_tool_use_id": None, "event": {"delta": {"type": "text_delta", "text": "hola"}}})
             out({"type": "result", "session_id": "s1", "is_error": False})
             out({"type": "prompt_suggestion", "suggestion": "corré las pruebas"})
+        elif d["type"] == "control_request" and d["request"]["subtype"] == "get_usage":
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": d["request_id"], "response": {"subscription_type": "max", "rate_limits_available": True, "rate_limits": {"seven_day": {"utilization": 14}}}}})
         elif d["type"] == "control_request" and d["request"]["subtype"] == "stop_task":
             out({"type": "stream_event", "session_id": "s1", "parent_tool_use_id": None, "event": {"type": "message_start"}})
             out({"type": "stream_event", "session_id": "s1", "parent_tool_use_id": None, "event": {"delta": {"type": "text_delta", "text": "lo frenaste"}}})

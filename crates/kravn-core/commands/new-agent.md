@@ -14,7 +14,7 @@ tools: Read, Write, Edit, Bash, Grep, Glob
 <instrucciones del agente>
 ```
 
-- `model`: `claude/sonnet`, `claude/opus`, `claude/haiku`, `openai/terra` (el más nuevo de esa familia), `openai/<nombre completo>` u `ollama/<nombre completo>`, por ejemplo `ollama/huihui_ai/qwen3.5-abliterated:9b`. Si un modelo de Ollama no está, Kravn lo descarga la primera vez. Con `inherit` usa el de la conversación.
+- `model`: `claude/sonnet`, `claude/opus`, `claude/haiku`, `openai/terra` (el más nuevo de esa familia), `openai/<nombre completo>`, `gemini/helium` (el primero de Antigravity que se llame así) u `ollama/<nombre completo>`, por ejemplo `ollama/huihui_ai/qwen3.5-abliterated:9b`. Si un modelo de Ollama no está, Kravn lo descarga la primera vez. Con `inherit` usa el de la conversación.
 - `tools`: opcional. Sin `Write`, `Edit` ni `Bash`, el agente no puede cambiar nada.
 - `effort`: opcional, `low`, `medium` o `high`.
 

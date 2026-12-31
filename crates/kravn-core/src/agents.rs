@@ -106,6 +106,8 @@ fn qualify(name: &str) -> String {
         Some(("claude" | "openai" | "ollama" | "gemini", _)) => name.into(),
         Some(("anthropic", m)) => format!("claude/{m}"),
         Some(("codex" | "gpt", m)) => format!("openai/{m}"),
+        Some(("antigravity" | "google", m)) => format!("gemini/{m}"),
+        None if name.starts_with("gemini-") => format!("gemini/{name}"),
         None if is_claude || name.starts_with("sonnet[") || name.starts_with("opus[") => format!("claude/{name}"),
         None if name.starts_with("gpt-") => format!("openai/{name}"),
         _ if name.contains(':') => format!("ollama/{name}"),
@@ -119,6 +121,7 @@ pub(crate) fn model(text: &str) -> Model {
         _ if text == "inherit" => Model::Inherit,
         Some(("claude", m)) => Model::Named(ProviderId::Claude, m.into()),
         Some(("openai", m)) => Model::Named(ProviderId::Codex, m.into()),
+        Some(("gemini", m)) => Model::Named(ProviderId::Antigravity, m.into()),
         Some(("ollama", m)) => Model::Named(ProviderId::Ollama, m.into()),
         _ => Model::Unknown(text),
     }
@@ -253,7 +256,9 @@ mod tests {
             ("huihui_ai/qwen3.5-abliterated:9b", named(ProviderId::Ollama, "huihui_ai/qwen3.5-abliterated:9b")),
             ("inherit", Model::Inherit),
             ("", Model::Inherit),
-            ("gemini/pro", Model::Unknown("gemini/pro".into())),
+            ("gemini/pro", named(ProviderId::Antigravity, "pro")),
+            ("gemini-4-pro", named(ProviderId::Antigravity, "gemini-4-pro")),
+            ("mistral/x", Model::Unknown("mistral/x".into())),
         ] {
             assert_eq!(model(text), expected, "{text}");
         }

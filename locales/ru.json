@@ -501,5 +501,18 @@
  "No se pudo instalar la versión {} de Kravn. Probá más tarde.": "Не удалось установить Kravn {}. Повторите попытку позже.",
  "Abriendo el navegador…": "Открываем браузер…",
  "No se pudo abrir la página para iniciar sesión": "Не удалось открыть страницу входа",
- "Aviso: el sistema no deja aislar los comandos de GPT y los modelos locales, y algunos van a fallar. Instalá `bubblewrap` y, en Ubuntu, su perfil de AppArmor.": "Внимание: система не позволяет изолировать команды GPT и локальных моделей, и некоторые завершатся с ошибкой. Установите `bubblewrap`, а в Ubuntu ещё и его профиль AppArmor."
+ "Aviso: el sistema no deja aislar los comandos de GPT y los modelos locales, y algunos van a fallar. Instalá `bubblewrap` y, en Ubuntu, su perfil de AppArmor.": "Внимание: система не позволяет изолировать команды GPT и локальных моделей, и некоторые завершатся с ошибкой. Установите `bubblewrap`, а в Ubuntu ещё и его профиль AppArmor.",
+ "Consumo de tus planes": "Расход по вашим тарифам",
+ "Consultando…": "Проверка…",
+ "Esta cuenta no tiene un plan con límites: paga por lo que usa": "У этого аккаунта нет тарифа с лимитами: оплата по факту использования",
+ "No se pudo consultar. Probá de nuevo en un rato": "Не удалось проверить. Повторите попытку позже",
+ "Actualizá Claude Code para ver lo consumido": "Обновите Claude Code, чтобы увидеть расход",
+ "Uso adicional": "Дополнительное использование",
+ "Créditos disponibles": "Доступные кредиты",
+ "Antigravity CLI no está instalado": "Antigravity CLI не установлен",
+ "Antigravity no informó modelos. Revisá que hayas iniciado sesión": "Antigravity не сообщил модели. Проверьте, что вы вошли в аккаунт",
+ "El modelo no quiso responder este pedido": "Модель отказалась отвечать на этот запрос",
+ "Actualizá Ollama para ver lo consumido": "Обновите Ollama, чтобы увидеть расход",
+ "Últimos 7 días": "Последние 7 дней",
+ "5 horas, {}": "5 часов, {}"
 }

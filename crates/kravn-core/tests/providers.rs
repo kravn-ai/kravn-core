@@ -3,7 +3,7 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use kravn_core::providers::{claude::Claude, codex::{Codex, Launch}, Provider, Turn};
+use kravn_core::providers::{antigravity::Antigravity, claude::Claude, codex::{Codex, Launch}, Provider, Turn};
 use kravn_protocol::{Decision, Event, Mode};
 use serde_json::{json, Value};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
@@ -22,6 +22,7 @@ fn rig(kind: &str) -> Rig {
     let p = match kind {
         "codex" => Provider::Codex(Codex::new(Launch { bin, args: vec![], codex_home: None, model_provider: None }, tx, Default::default())),
         "local" => Provider::Codex(Codex::new(Launch { bin, args: vec![], codex_home: None, model_provider: Some("ollama".into()) }, tx, Default::default())),
+        "agy" => Provider::Antigravity(Box::new(Antigravity::new(bin, dir.path().into(), tx, Default::default()))),
         _ => Provider::Claude(Claude::new(bin, dir.path().into(), tx, Default::default())),
     };
     Rig { dir, p, rx }
@@ -59,6 +60,61 @@ async fn codex_streams_text_and_finishes() {
     let mut r = rig("codex");
     r.ask("hola").await;
     assert_eq!(text(&r.until_done().await), "hola");
+}
+
+#[tokio::test]
+async fn antigravity_keeps_one_conversation_with_what_the_user_chose() {
+    let mut r = rig("agy");
+    for mode in [Mode::Ask, Mode::Ask, Mode::Auto] {
+        let d = r.dir.path().into();
+        r.say("hola", mode, d).await;
+        assert_eq!(text(&r.until_done().await), "hola");
+    }
+    assert_eq!((r.count("session/new"), r.count("session/prompt")), (1, 3));
+    // Lo elegido se manda solo cuando cambia.
+    let chosen: Vec<_> = r.log().iter().filter(|v| v["method"] == "session/set_config_option").map(|v| v["params"]["value"].as_str().unwrap().to_string()).collect();
+    assert_eq!(chosen, ["m", "default", "auto"]);
+    // Si el programa se cierra, el próximo pedido retoma la misma conversación.
+    r.ask("morir").await;
+    assert!(r.until_done().await.iter().any(|e| matches!(e, Event::Error { .. })));
+    r.ask("hola").await;
+    assert_eq!(text(&r.until_done().await), "hola");
+    assert_eq!((r.count("session/new"), r.count("session/resume")), (1, 1));
+}
+
+#[tokio::test]
+async fn antigravity_asks_and_obeys_the_answer() {
+    let mut r = rig("agy");
+    for (decision, expected) in [(Decision::Allow, "allow"), (Decision::Deny, "deny")] {
+        r.ask("permiso").await;
+        let Event::Permission { id, title, files, .. } = r.next().await else { panic!() };
+        assert_eq!((title.as_str(), files[0].after.as_str()), ("Escribir a.txt", "ñ"));
+        r.p.decide("otro", Decision::Allow).unwrap();
+        r.p.decide(&id, decision).unwrap();
+        r.until_done().await;
+        assert_eq!(r.log().last().unwrap()["result"]["outcome"]["optionId"], expected);
+    }
+    r.ask("pregunta").await;
+    let Event::Question { id, questions, .. } = r.next().await else { panic!() };
+    assert_eq!(questions[0].options[0].label, "Rojo");
+    r.p.answer(&id, Some(&[vec!["Rojo".into()]])).unwrap();
+    r.until_done().await;
+    assert_eq!(r.log().last().unwrap()["result"], json!({"action": "accept", "content": {"q1": "1"}}));
+}
+
+#[tokio::test]
+async fn antigravity_reads_what_is_added_and_can_be_stopped() {
+    let mut r = rig("agy");
+    r.ask("largo").await;
+    assert!(r.p.steer("y esto").await);
+    let events = r.until_done().await;
+    assert_eq!((text(&events).as_str(), events.iter().filter(|e| matches!(e, Event::Done { .. })).count()), ("hola", 1));
+    assert!(!r.p.steer("tarde").await, "ya no hay quién lo lea");
+    r.ask("largo").await;
+    r.p.stop().unwrap();
+    assert!(!r.until_done().await.iter().any(|e| matches!(e, Event::Error { .. })));
+    r.ask("sin cuenta").await;
+    assert!(r.until_done().await.iter().any(|e| matches!(e, Event::SignedOut { .. })));
 }
 
 #[tokio::test]

@@ -327,7 +327,7 @@ impl ChatState {
                 self.questions.clear();
             }
             // No pertenecen a una conversación: los atiende el panel.
-            Event::Provider { .. } | Event::Outside { .. } | Event::Imported { .. } | Event::SignedOut { .. } | Event::SignIn { .. } | Event::Skills { .. } | Event::Files { .. } | Event::Chats { .. } | Event::Sessions { .. } | Event::History { .. } | Event::Attach { .. } | Event::Editor { .. } | Event::Limits { .. } | Event::Diff { .. } | Event::Editing { .. } | Event::Found { .. } | Event::Suggestion { .. } | Event::Moded { .. } | Event::Connected { .. } => {}
+            Event::Provider { .. } | Event::Outside { .. } | Event::Imported { .. } | Event::SignedOut { .. } | Event::SignIn { .. } | Event::Skills { .. } | Event::Files { .. } | Event::Chats { .. } | Event::Sessions { .. } | Event::History { .. } | Event::Attach { .. } | Event::Editor { .. } | Event::Limits { .. } | Event::Plan { .. } | Event::Diff { .. } | Event::Editing { .. } | Event::Found { .. } | Event::Suggestion { .. } | Event::Moded { .. } | Event::Connected { .. } => {}
         }
     }
 }
