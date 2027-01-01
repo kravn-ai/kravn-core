@@ -255,7 +255,7 @@ async fn a_newer_version_takes_over_without_cutting_the_work() {
     let data = home.data();
     let old = tokio::spawn({
         let data = data.clone();
-        async move { agent::serve(&data, 1).await }
+        async move { agent::serve(&data, 1, CORE.into()).await }
     });
     while !agent::socket(&data).exists() {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -277,4 +277,23 @@ async fn a_newer_version_takes_over_without_cutting_the_work() {
     link.tx.send(json!({"type": "decide", "chat": "v", "permission": id, "decision": "allow"}).to_string()).unwrap();
     until("done").await;
     tokio::time::timeout(Duration::from_secs(10), old).await.expect("el viejo no se cerró").unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn an_old_window_works_with_the_program_of_the_agent() {
+    let home = Home::new();
+    let mut a = home.screen();
+    a.send("hola").await;
+    a.until("done").await;
+    // Una ventana que no se recargó después de una actualización: su programa todavía está, y es el de antes.
+    let old = support::program(home.0.path(), "viejo", "import sys\nfor _ in sys.stdin: print('{\"type\": \"viejo\"}', flush=True)");
+    let mut link = agent::connect(&home.data(), &agent::Hello { build: 1, exe: old, ..home.hello() }).await.unwrap();
+    link.tx.send(json!({"type": "list_chats", "cwd": a.cwd}).to_string()).unwrap();
+    loop {
+        let v: Value = serde_json::from_str(&tokio::time::timeout(Duration::from_secs(10), link.rx.recv()).await.unwrap().expect("se cortó")).unwrap();
+        assert_ne!(v["type"], "viejo", "la atiende el programa de la ventana");
+        if v["type"] == "chats" {
+            break;
+        }
+    }
 }

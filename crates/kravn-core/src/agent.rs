@@ -123,8 +123,8 @@ struct Live {
 }
 
 /// Atiende hasta que lo apagan o lo reemplaza uno más nuevo. Si ya hay otro, vuelve enseguida.
-/// `build`: qué versión es.
-pub async fn serve(data: &Path, build: u64) -> Result<()> {
+/// `build`: qué versión es. `program`: con qué se atiende cada conversación.
+pub async fn serve(data: &Path, build: u64, program: PathBuf) -> Result<()> {
     std::fs::create_dir_all(data)?;
     let lock = File::create(data.join("agent.lock"))?;
     if lock.try_lock().is_err() {
@@ -135,7 +135,7 @@ pub async fn serve(data: &Path, build: u64) -> Result<()> {
     let _ = std::fs::remove_file(&path);
     let listener = Listener::bind(&path).with_context(|| format!("No se pudo abrir {}", path.display()))?;
     let (tx, mut rx) = unbounded_channel();
-    let mut agent = Agent { tx: tx.clone(), next: 0, screens: HashMap::new(), workers: HashMap::new(), live: HashMap::new(), shown: HashMap::new(), told: String::new(), build, retired: false, quit: false };
+    let mut agent = Agent { tx: tx.clone(), next: 0, screens: HashMap::new(), workers: HashMap::new(), live: HashMap::new(), shown: HashMap::new(), told: String::new(), build, program, retired: false, quit: false };
     let mut open = Some((listener, lock));
     let mut tick = tokio::time::interval(TICK);
     let mut next = 0;
@@ -212,6 +212,8 @@ struct Agent {
     /// Lo último que se les dijo a los que miran el estado.
     told: String,
     build: u64,
+    /// El de esta versión: una ventana sin recargar todavía trae el de antes.
+    program: PathBuf,
     retired: bool,
     quit: bool,
 }
@@ -259,7 +261,10 @@ impl Agent {
         if s.worker.is_some_and(|w| self.workers.contains_key(&w)) {
             return s.worker;
         }
-        let mut cmd = std::process::Command::new(crate::place::now(&s.hello.exe));
+        // Con el de este agente, que es el más nuevo de los que se conectaron. El de la ventana, solo si ese ya no está.
+        let own = crate::place::now(&self.program);
+        let program = if own.exists() { own } else { crate::place::now(&s.hello.exe) };
+        let mut cmd = std::process::Command::new(program);
         // Lo que está en curso termina aunque se cierre el agente.
         os::apart(cmd.arg("work").env_clear().envs(&s.hello.env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()));
         let started = tokio::process::Command::from(cmd).spawn();

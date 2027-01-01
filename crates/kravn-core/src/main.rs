@@ -39,7 +39,7 @@ async fn main() -> anyhow::Result<()> {
             println!("{}", agent::BUILD);
             return Ok(());
         }
-        Some("agent") => return agent::serve(&data, agent::BUILD).await,
+        Some("agent") => return agent::serve(&data, agent::BUILD, std::env::current_exe()?).await,
         Some("work") => return work(env, data, input(), output()).await,
         _ => {}
     }
